@@ -1,0 +1,19 @@
+bibentry(
+  bibtype = "Article", key = "Bian2026",
+  mheader = "If you use IntegrativeITR in your research, please cite the methods paper and the R package.",
+  title = "Integrative learning of individualized treatment rules from multiple studies with partially overlapping treatments",
+  author = c(person("Yuan", "Bian"), person("Donglin", "Zeng"),
+             person("Hyun-Joon", "Yang"), person(c("Leanne", "M."), "Williams"),
+             person("Yuanjia", "Wang")),
+  journal = "Biometrics", volume = "82", number = "2", pages = "ujag083",
+  year = "2026", doi = "10.1093/biomtc/ujag083"
+)
+
+bibentry(
+  bibtype = "Manual", key = "IntegrativeITR2026",
+  title = paste0(meta$Package, ": ", meta$Title),
+  author = c(person("Yuan", "Bian"), person("Donglin", "Zeng"),
+             person("Yuanjia", "Wang")),
+  year = "2026", note = paste("R package version", meta$Version),
+  url = "https://yuanbian.netlify.app/integrativeitr/"
+)

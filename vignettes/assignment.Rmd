@@ -1,0 +1,264 @@
+---
+title: "Treatment probabilities and propensity scores"
+output:
+  rmarkdown::html_vignette:
+    fig_caption: true
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Treatment probabilities and propensity scores}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6.6,
+                      fig.height = 4.2, fig.align = "center", dpi = 120)
+library(IntegrativeITR)
+```
+
+In a randomized trial, the study protocol specifies the probability of
+assignment to each treatment. In an observational study, treatment
+choice may depend on age, symptom severity or other baseline covariates.
+IntegrativeITR can estimate treatment probabilities separately in each
+study.
+
+## Specify treatment probabilities
+
+For a weighted analysis, the package needs the probability of the
+treatment each patient **received**. If a trial assigns 70% of patients
+to B, use 0.700 for patients who received B and 0.300 for those who
+received A.
+
+| Study design | What to pass to `probability` |
+|:--|:--|
+| Equal randomization | Use the default, `0.5`. |
+| Unequal randomization | Use `"p"`, the name of a column containing each patient’s assignment probability. |
+| Stratified randomization | Use `"p"` and compute each probability within the patient’s stratum. |
+| Observational study | Supply a model, such as `~ age + severity`, or a column of probabilities you have already estimated. |
+
+```{r library}
+library(IntegrativeITR)
+```
+
+## Randomized trials {#use-your-own-trial-data}
+
+Study 1 compares A with B and assigns 70% of patients to B. Study 2
+compares B with C and assigns 40% to B. Use one data frame per study,
+with one row per patient. The column `arm` records treatment and
+`prob_B` gives the chance of assignment to B.
+
+<details>
+<summary>Simulate the two randomized trials</summary>
+
+```{r randomized-data}
+set.seed(402)
+trial <- function(n, other, prob_B) {
+  age <- runif(n, 25, 75)
+  severity <- rnorm(n)
+  arm <- ifelse(runif(n) < prob_B, "B", other)
+  relief <- 5 + 0.2 * severity +
+    ifelse(arm == "B", 1, -1) * (severity - 0.2) + rnorm(n)
+  data.frame(age, severity, arm, relief, prob_B)
+}
+trial1 <- trial(100, "A", 0.7)
+trial2 <- trial(200, "C", 0.4)
+```
+
+</details>
+
+Use `observed_probability()` to convert `prob_B` to the probability of
+the treatment received. For patients who received A or C, the function
+returns `1 - prob_B`.
+
+```{r own-trials}
+studies <- list(study1 = trial1, study2 = trial2)
+studies <- lapply(studies, function(d) {
+  d$p <- observed_probability(d$arm, d$prob_B, shared_treatment = "B")
+  d
+})
+```
+
+```{r trial-rows, echo=FALSE}
+examples <- do.call(rbind, lapply(seq_along(studies), function(j) {
+  d <- studies[[j]]
+  data.frame(study = as.character(j), d[match(sort(unique(d$arm)), d$arm), c("arm", "prob_B", "p")])
+}))
+knitr::kable(examples, digits = 3, row.names = FALSE, format.args = list(nsmall = 3),
+             col.names = c("Study", "Treatment received", "Probability of B", "Probability of treatment received"))
+```
+
+Here the rule uses age and baseline severity to choose the treatment
+that gives greater symptom relief. Name the covariates explicitly so
+the rule uses only information available when choosing treatment.
+
+```{r fit-trials}
+trial_fit <- fit_itr(studies, relief ~ age + severity, treatment = "arm",
+                     shared_treatment = "B", probability = "p")
+```
+
+For a [single trial](single-trial.html), use `positive_treatment` to
+identify the treatment coded as +1.
+
+```{r fit-one}
+one <- fit_single_itr(studies$study1, relief ~ age + severity,
+                      treatment = "arm", positive_treatment = "B",
+                      probability = "p", method = "RWL")
+```
+
+## Observational studies {#estimate-propensity-scores-in-observational-studies}
+
+The [propensity score](https://doi.org/10.1093/biomet/70.1.41) is the
+probability of receiving B given the patient’s baseline covariates.
+Suppose patients with a comorbidity are more likely to receive B in
+Study 1 but less likely to receive B in Study 2. The comorbidity also
+affects symptom relief. A single model that assumes the same association
+in both studies could miss this difference.
+
+<details>
+<summary>Simulate two observational studies</summary>
+
+```{r observational-data}
+cohort <- function(n, other, direction) {
+  age <- runif(n, 25, 75)
+  severity <- rnorm(n)
+  comorbidity <- rbinom(n, 1, .4)
+  q <- plogis(.02 * (age - 50) + .3 * severity +
+                direction * .7 * comorbidity)
+  arm <- ifelse(runif(n) < q, "B", other)
+  relief <- 5 - comorbidity + .2 * severity +
+    ifelse(arm == "B", 1, -1) * (severity - .2) + rnorm(n)
+  data.frame(age, severity, comorbidity, arm, relief)
+}
+set.seed(402)
+cohorts <- list(study1 = cohort(250, "A", 1), study2 = cohort(300, "C", -1))
+independent <- list(study1 = cohort(100000, "A", 1),
+                    study2 = cohort(100000, "C", -1))
+```
+
+</details>
+
+### Choose covariates for each model
+
+The treatment rule will use **age and severity**. The assignment model
+also includes **comorbidity** to adjust for confounding. The studies use
+the same covariate names, but each gets its own logistic regression
+coefficients, as in [Bian et al. (2026)](https://doi.org/10.1093/biomtc/ujag083).
+
+```{r observational}
+obs_fit <- fit_itr(cohorts, relief ~ age + severity,
+                   treatment = "arm", shared_treatment = "B",
+                   probability = ~ age + severity + comorbidity,
+                   standardize = TRUE, seed = 402)
+```
+
+IntegrativeITR converts each fitted propensity score to the probability
+of the observed treatment. If the estimated chance of B is 0.800, a
+patient who received B has an inverse probability weight of 1.250.
+A similar patient who received the alternative has a weight of 5.000.
+
+To interpret the results causally, both treatments must be possible
+for comparable patients, the observed outcome must correspond to the
+treatment received, and the measured covariates must account for
+confounding. Choose adjustment covariates using knowledge of the treatment
+decision and the outcome. Avoid variables measured after treatment.
+For Q-learning, include confounders in the outcome regressions as well.
+
+### Choose a propensity model
+
+| Logistic regression | When to consider it |
+|:--|:--|
+| Standard (default) | You have a small set of prespecified covariates. |
+| Lasso | You have many candidate covariates and want a sparse model. |
+| Ridge | Covariates are correlated and you want to keep them all. |
+
+For [penalized logistic regression](https://doi.org/10.18637/jss.v033.i01),
+install `glmnet` and replace the formula in `probability` with `ps`.
+Use `method = "ridge"` for ridge regression.
+
+```{r propensity-options}
+ps <- propensity_model(~ age + severity + comorbidity, method = "lasso")
+```
+
+During tuning, each split uses only its training patients to estimate
+the propensity model. Lasso and ridge select their own penalty by
+cross-validation within that split. A good prediction of treatment
+assignment alone cannot establish that confounding has been controlled.
+
+## Check overlap and weights
+
+Within each study, compare the estimated probability of B for patients
+who received each treatment. If few patients in one arm have scores
+in a particular range, treatment comparisons there rely on limited
+information.
+
+```{r overlap}
+scores <- propensity_scores(obs_fit, cohorts$study1, study = "study1")
+diagnostics <- propensity_scores(obs_fit)
+```
+
+```{r overlap-chart, echo=FALSE, results='asis'}
+source(system.file("examples", "overlap.R", package = "IntegrativeITR",
+                   mustWork = TRUE), local = TRUE)
+overlap_chart(obs_fit, cohorts)
+```
+
+Each bar gives the percentage of patients in that treatment arm whose
+scores fall in the interval. The groups overlap in the middle of the
+range. Look closely at the tails, where a few patients can receive
+large weights.
+
+```{r diagnostic-table, echo=FALSE}
+weights <- diagnostics[c("study", "arm", "n", "max_weight", "effective_n")]
+weights$study <- sub("study", "", weights$study)
+weights$n <- as.character(weights$n)
+knitr::kable(weights, align = "rlrrr",
+             col.names = c("Study", "Treatment", "Patients", "Largest weight", "Effective sample size"),
+             digits = 3, format.args = list(nsmall = 3), row.names = FALSE)
+```
+
+In Study 1, 109 patients received A. Their effective sample size after
+weighting is about 90. If weights are extreme, check the treatment coding
+and propensity model. Consider whether both treatments were realistic
+options for these patients. The package does not cap weights.
+
+## Evaluate the rules on new participants
+
+To recommend a treatment, supply just the covariates in the rule.
+The new patient needs no propensity score.
+
+```{r new-patient}
+predict(obs_fit, data.frame(age = 50, severity = 1), study = "study1")
+```
+
+To **evaluate** the rule, supply independent records with treatment,
+outcome and all covariates used in either model. The package applies
+each study’s fitted assignment model to its new patients. Check that the
+assignment mechanism still applies in the evaluation population. Here
+we use 100,000 new patients per study.
+
+```{r evaluate, results='hide'}
+results <- evaluate_itr(obs_fit, independent)
+results[c("study", "method", "value")]
+```
+
+```{r evaluation-table, echo=FALSE}
+knitr::kable(results[c("study", "method", "value")], digits = 3,
+             col.names = c("Study", "Method", "Value"), format.args = list(nsmall = 3))
+```
+
+Compare the values within each study. To quantify the uncertainty in
+the gain over SepL, use [paired comparisons](evaluation.html#what-do-individual-level-data-from-the-other-trial-add).
+The intervals treat the estimated propensity scores as fixed.
+
+## References
+
+* **Propensity scores.** Rosenbaum, P. R., & Rubin, D. B. (1983).
+  [The central role of the propensity score in observational studies for causal effects](https://doi.org/10.1093/biomet/70.1.41).
+  *Biometrika, 70*(1), 41–55.
+* **Study-specific treatment probabilities.** Bian, Y., Zeng, D., Yang, H.-J.,
+  Williams, L. M., & Wang, Y. (2026).
+  [Integrative learning of individualized treatment rules from multiple studies with partially overlapping treatments](https://doi.org/10.1093/biomtc/ujag083).
+  *Biometrics, 82*(2), ujag083.
+* **Penalized logistic regression.** Friedman, J., Hastie, T., & Tibshirani, R. (2010).
+  [Regularization paths for generalized linear models via coordinate descent](https://doi.org/10.18637/jss.v033.i01).
+  *Journal of Statistical Software, 33*(1), 1–22.

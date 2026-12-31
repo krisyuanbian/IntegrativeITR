@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>IntegrativeITR 0.1.0 · Documentation preview</title>
+<style>
+@@READING_STYLE@@
+body>iframe.view{position:fixed;box-sizing:border-box;inset:0;width:100%;height:100%;height:100dvh;border:0;background:#fff;z-index:2}
+body>iframe.view.pending{visibility:hidden;pointer-events:none}
+html.enhanced,html.enhanced body{height:100%;overflow:hidden}
+html.enhanced #note{display:none}
+@media print{html.enhanced,html.enhanced body{height:auto;overflow:visible}html.enhanced #note{display:block}body>iframe.view{display:none}}
+</style>
+</head>
+<body>
+@@READING_DOCUMENT@@
+<script type="application/json" id="bundle">@@PAYLOAD@@</script>
+<script>
+(function() {
+  "use strict";
+  // A frame-limited attachment preview is already showing the complete document.
+  // Keep it in place unless we can confirm its replacement is actually legible.
+  if (window.self !== window.top || !("srcdoc" in document.createElement("iframe"))) return;
+  const bundle = JSON.parse(document.getElementById('bundle').textContent);
+  document.getElementById('bundle').remove();
+  window.siteSearch = bundle.search;
+  let page = '', frame = null, pending = null, ended = false;
+  function parseRoute() {
+    const hash = location.hash.slice(1);
+    const route = hash.startsWith('/') ? hash : '/index.html#' + hash;
+    const url = new URL(route, 'https://guide.invalid/');
+    const path = url.pathname.slice(1) || 'index.html';
+    if (path === 'articles/weighting.html')
+      return {page:'VALIDATION.html', id:'dtrlearn2-comparison', q:''};
+    const result = path === 'articles/methods.html' ? 'articles/borrowing.html' :
+      ['RELATED.html','REFERENCES.html'].includes(path) ? 'articles/related.html' : path;
+    let id = path === 'REFERENCES.html' ? 'references' : url.hash.slice(1);
+    try {id = decodeURIComponent(id)} catch {}
+    return {page: Object.prototype.hasOwnProperty.call(bundle.pages,result) ? result : '404.html',
+            id: id, q: url.searchParams.get('q') || ''};
+  }
+  function navigate(route) {
+    if (location.hash === route) show();
+    else location.hash = route;
+  }
+  window.lookup = (path, q, id) => {
+    navigate('#' + path + '?q=' + encodeURIComponent(q) + (id ? '#' + encodeURIComponent(id) : ''));
+  };
+  function mountNavigation(doc,name) {
+    doc.addEventListener('click', function(ev) {
+      const a = ev.target.closest('a[href]');
+      if (!a || a.hasAttribute('download')) return;
+      const target = a.getAttribute('href');
+      if (!target.startsWith('#') || target === '#' || a.matches('[data-bs-toggle]')) return;
+      ev.preventDefault();
+      const route = target.startsWith('#/') ? target : '#/' + name + target;
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey) {
+        const copy = new URL(location.href);
+        copy.hash = route;
+        window.open(copy.href, '_blank', 'noopener');
+      } else navigate(route);
+    }, true);
+    doc.addEventListener('submit', e => e.preventDefault());
+  }
+  function position() {
+    const route = parseRoute();
+    if (!frame || route.page !== page || ended) return;
+    const doc = frame.contentDocument;
+    const target = route.id && doc.getElementById(route.id);
+    if (!target) {frame.contentWindow.scrollTo(0,0); return;}
+    const nav = doc.querySelector('nav.navbar');
+    const y = target.getBoundingClientRect().top + frame.contentWindow.scrollY;
+    frame.contentWindow.scrollTo(0,Math.max(0,y-(nav ? nav.offsetHeight + 18 : 12)));
+    if (route.id === 'main') {
+      target.setAttribute('tabindex','-1');
+      target.focus({preventScroll:true});
+    }
+  }
+  function restore(view) {
+    if (pending!==view || ended) return;
+    ended=true;
+    removeEventListener('hashchange',show);
+    document.documentElement.classList.remove('enhanced');
+    view.remove();
+    if(frame) frame.remove();
+    const route=parseRoute();
+    const target=document.getElementById('/'+route.page+(route.id?'#'+route.id:''));
+    if (target && location.hash) target.scrollIntoView();
+  }
+  function reveal(view,route) {
+    if (ended || pending!==view) return;
+    try {
+      const doc=view.contentDocument;
+      const main=doc && doc.querySelector('main');
+      if (!main || !doc.title) return restore(view);
+      const box=main.getBoundingClientRect();
+      const rect=view.getBoundingClientRect();
+      // Sandboxed web views may dispatch load on an inaccessible, zero-height or
+      // partial frame. Never clear the top-level article in any of these cases.
+      if (rect.width<180 || rect.height<180 || rect.top>8 ||
+          box.width<Math.min(210,.42*rect.width) || box.height<45 ||
+          box.right<100 || box.left>rect.width*.6 || !main.textContent.trim() ||
+          getComputedStyle(view).position!=='fixed') return restore(view);
+      if(route.page==='index.html') {
+        const chart=doc.querySelector('iframe.paper-demo');
+        const snap=doc.querySelector('.static-results');
+        let live=false;
+        try {live=!!(chart.contentDocument.querySelector('#IntLF b').textContent.trim() && chart.clientHeight);}catch(e){}
+        if (snap) snap.hidden=live;
+        if (chart && !live) {chart.remove();}
+        const h=doc.querySelector('main h1');
+        if (!h || !h.getBoundingClientRect().height || box.top>rect.height) return restore(view);
+      }
+      mountNavigation(doc,route.page);
+      document.title=view.title=doc.title;
+      view.id='site';
+      view.classList.remove('pending');
+      view.removeAttribute('aria-hidden');
+      if (frame) frame.remove();
+      frame=view;pending=null;page=route.page;
+      document.documentElement.classList.add('enhanced');
+      requestAnimationFrame(position);
+      if (doc.fonts) doc.fonts.ready.then(()=>requestAnimationFrame(position));
+    } catch(e) {restore(view);}
+  }
+  function show() {
+    if (ended) return;
+    const route=parseRoute();
+    if (pending) {pending.remove();pending=null;}
+    if (page===route.page && window.searchTerm===route.q) {position();return;}
+    window.searchTerm=route.q;
+    const view=document.createElement('iframe');
+    view.className='view pending';
+    view.title='IntegrativeITR documentation';
+    view.setAttribute('aria-hidden','true');
+    pending=view;
+    view.addEventListener('load',()=>requestAnimationFrame(()=>reveal(view,route)),{once:true});
+    view.addEventListener('error',()=>restore(view),{once:true});
+    setTimeout(()=>restore(view),6500);
+    view.srcdoc=bundle.pages[route.page].replace(/@@ASSET\[([^\]]+)\]@@/g,(_,name)=>bundle.assets[name]);
+    document.body.appendChild(view);
+  }
+  addEventListener('hashchange', show);
+  show();
+})();
+</script>
+</body>
+</html>

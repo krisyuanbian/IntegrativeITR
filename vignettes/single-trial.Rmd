@@ -1,0 +1,195 @@
+---
+title: "Learning individualized treatment rules from a single trial"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Learning individualized treatment rules from a single trial}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+Which treatment, A or B, is likely to give a patient more symptom relief?
+We’ll use age and symptom severity at enrollment to learn a treatment rule
+with `fit_single_itr()`, compare five approaches and make recommendations
+for new patients.
+
+## Choose a method
+
+| Method | How it uses the outcomes |
+|:--|:--|
+| Separate learning (`"SepL"`, the default) | Adjusts for baseline differences with one weighted regression across both arms. |
+| Outcome weighted learning (`"OWL"`) | Uses observed outcomes as rewards. All rewards must be nonnegative. |
+| Residual weighted learning (`"RWL"`) | Uses the difference between observed and predicted relief. Outcomes can be negative. |
+| Augmented outcome weighted learning (`"AOL"`) | Fits an outcome model for each treatment and corrects the predicted difference using the observed outcome. |
+| Q-learning (`"Q"`) | Recommends the treatment with the higher predicted mean relief. |
+
+In [integrative learning](borrowing.html), **SepL** means learning a rule
+independently in each trial. IntegrativeITR uses the weighted regression
+formulation of AOL in [Zhou and Kosorok (2017)](https://arxiv.org/abs/1711.10654).
+SepL and `"AOL"` estimate the same adjustment using different regressions.
+SepL weights the pooled regression by (1 − p)/p, while RWL uses 1/p.
+Here `p` is the probability of assignment to the treatment the patient received.
+
+## Fit the rules
+
+In our simulated trial, each patient has a 70% chance of receiving B
+and a 30% chance of receiving A. The [treatment probability](assignment.html) column `p` is
+therefore 0.7 for patients who received B and 0.3 for those who received A.
+Setting `positive_treatment = "B"` codes B as +1 and A as −1.
+
+We fit the rules on 300 patients, choose a rule using 600 other patients
+and evaluate the selected rule on 100,000 new patients.
+
+<details>
+<summary>Create the example data in R</summary>
+
+```{r}
+draw_trial <- function(n) {
+  severity <- runif(n, -1, 1)
+  age <- runif(n, 20, 80)
+  arm <- ifelse(runif(n) < .7, "B", "A")
+  p <- ifelse(arm == "B", .7, .3)
+  relief <- 5 + severity + (age - 50)/50 +
+    ifelse(arm == "B", 1, -1) * (severity - .2) + runif(n, -1, 1)
+  data.frame(severity, age, arm, p, relief)
+}
+set.seed(512)
+training <- draw_trial(300)
+validation <- draw_trial(600)
+test <- draw_trial(100000)
+```
+
+</details>
+
+```{r fit}
+library(IntegrativeITR)
+methods <- c("SepL", "OWL", "RWL", "AOL", "Q")
+fits <- setNames(lapply(methods, function(m) {
+  fit_single_itr(training, relief ~ severity + age, treatment = "arm",
+                 positive_treatment = "B", probability = "p", method = m,
+                 standardize = TRUE, seed = 45)
+}), methods)
+```
+
+The same seed gives all five methods the same cross-validation folds.
+Use `summary(fits$RWL)` to inspect the selected penalty for RWL.
+The [tuning guide](tuning.html#choose-a-loss-function) explains how to
+choose the loss and penalty.
+
+## Compare the rules
+
+A rule’s **value** is the mean relief we expect if everyone follows it.
+Its **benefit** is the difference in mean relief between following the
+rule and reversing every recommendation. We use the validation sample
+to select the rule with the highest estimated value.
+
+```{r compare}
+comparison <- compare_itr(fits, validation)
+winner <- comparison$model[which.max(comparison$value)]
+chosen <- fits[[winner]]
+```
+
+```{r results, echo=FALSE}
+tab <- comparison[c("model", "value", "benefit", "value_change")]
+knitr::kable(tab, digits = 3, format.args = list(nsmall = 3),
+             col.names = c("Method", "Value", "Benefit", "Gain over SepL"))
+```
+
+SepL and AOL recommended the same treatment for all 600 validation
+patients, although their fitted coefficients differed. `r winner` had
+the highest estimated value, but its gain over SepL was only
+`r sprintf("%.3f", max(comparison$value_change))` units of relief.
+Another sample could favor a different rule.
+
+```{r evaluate}
+result <- evaluate_itr(chosen, test)
+```
+
+On the independent test sample, the selected rule had an estimated
+value of `r sprintf("%.3f", result$value)` and a benefit of
+`r sprintf("%.3f", result$benefit)`. See [evaluation and validation](evaluation.html)
+for confidence intervals and paired comparisons.
+The validation report compares these methods with other R packages.
+
+## Predict a treatment
+
+For a new patient, `predict()` needs only the baseline covariates and
+returns the original treatment label.
+
+```{r predict}
+new_patients <- data.frame(severity = c(-0.5, 0.5), age = 50)
+predict(chosen, new_patients)
+```
+
+Both patients are 50 years old. The rule recommends A for the patient
+with lower severity and B for the patient with higher severity.
+
+## A real trial example
+
+We use data from a randomized colon cancer trial (`survival::colon`) to
+compare levamisole alone with levamisole plus fluorouracil. Can a rule
+based on age, sex and bowel obstruction improve three-year survival
+compared with giving everyone combination therapy?
+
+We check that each patient’s survival status is known at day 1,095.
+We then fit an RWL rule on two thirds of the patients and evaluate it
+on the remaining third.
+
+```{r colon-example}
+patients <- subset(survival::colon, etype == 2 & rx %in% c("Lev", "Lev+5FU"))
+patients <- patients[order(patients$id), ]
+stopifnot(!anyDuplicated(patients$id), all(patients$status == 1 | patients$time > 1095))
+patients <- transform(patients, alive = as.integer(time > 1095), arm = as.character(rx))
+set.seed(2026, kind = "Mersenne-Twister", sample.kind = "Rejection")
+i <- sample.int(nrow(patients), floor(2 * nrow(patients) / 3))
+colon_fit <- fit_single_itr(
+  patients[i, ], alive ~ age + sex + obstruct, treatment = "arm",
+  positive_treatment = "Lev+5FU", probability = 0.5, method = "RWL",
+  standardize = TRUE, lambda = 0.05, nuisance_lambda = 0.1, crossfit = 3,
+  crossfit_seed = 2026)
+held <- patients[-i, ]
+policy <- function(choice) {
+  matched <- held$arm == choice
+  value <- mean(held$alive[matched])
+  list(value = value, influence = matched * (held$alive - value) / mean(matched))
+}
+rule <- policy(predict(colon_fit, held))
+combo <- policy("Lev+5FU")
+gain <- rule$value - combo$value
+se <- sd(rule$influence - combo$influence) / sqrt(nrow(held))
+limits <- gain + c(-1, 1) * qnorm(0.975) * se
+```
+
+With equal randomization, we estimate survival among test patients
+whose treatment matched each recommendation. Estimated survival was
+`r sprintf("%.1f%%", 100 * rule$value)` under RWL and
+`r sprintf("%.1f%%", 100 * combo$value)` under combination therapy for
+everyone. The difference of `r sprintf("%+.1f", 100 * gain)` percentage
+points (95% CI `r sprintf("%+.1f to %+.1f", 100 * limits[1], 100 * limits[2])`)
+leaves the gain uncertain. The interval treats the fitted rule as fixed.
+
+## References
+
+* **Separate learning (SepL).** Bian, Y., Zeng, D., Yang, H.-J., Williams, L. M.,
+  & Wang, Y. (2026).
+  [Integrative learning of individualized treatment rules from multiple studies with partially overlapping treatments](https://doi.org/10.1093/biomtc/ujag083).
+  *Biometrics, 82*(2), ujag083.
+* **Outcome weighted learning (OWL).** Zhao, Y., Zeng, D., Rush, A. J.,
+  & Kosorok, M. R. (2012).
+  [Estimating individualized treatment rules using outcome weighted learning](https://doi.org/10.1080/01621459.2012.695674).
+  *Journal of the American Statistical Association, 107*(499), 1106–1118.
+* **Residual weighted learning (RWL).** Zhou, X., Mayer-Hamblett, N., Khan, U.,
+  & Kosorok, M. R. (2017).
+  [Residual weighted learning for estimating individualized treatment rules](https://doi.org/10.1080/01621459.2015.1093947).
+  *Journal of the American Statistical Association, 112*(517), 169–187.
+* **Augmented outcome weighted learning (AOL).** Zhou, X., & Kosorok, M. R. (2017).
+  [Augmented outcome-weighted learning for optimal treatment regimes](https://arxiv.org/abs/1711.10654).
+  arXiv:1711.10654.
+* **Q-learning overview.** Chakraborty, B., & Murphy, S. A. (2014).
+  [Dynamic treatment regimes](https://doi.org/10.1146/annurev-statistics-022513-115553).
+  *Annual Review of Statistics and Its Application, 1*, 447–464.
+* **Colon cancer trial.** Moertel, C. G., Fleming, T. R., Macdonald, J. S., Haller, D. G.,
+  Laurie, J. A., Goodman, P. J., et al. (1990).
+  [Levamisole and fluorouracil for adjuvant therapy of resected colon carcinoma](https://doi.org/10.1056/NEJM199002083220602).
+  *New England Journal of Medicine, 322*(6), 352–358.
+
+For the data and variable definitions, see `help("colon", package = "survival")`.

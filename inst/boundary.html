@@ -1,0 +1,49 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Treatment boundary · IntegrativeITR</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#102348;background:#f3f7f9;font:15px/1.5 system-ui,sans-serif}
+main{max-width:850px;margin:auto;padding:20px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(178px,1fr);gap:26px;align-items:center}
+canvas{display:block;width:100%;aspect-ratio:1;cursor:crosshair;touch-action:none;border-radius:10px}
+label{display:block;font-weight:600;margin:10px 0 4px}select,input{width:100%;accent-color:#087873}
+select{font:inherit;background:white;color:inherit;padding:7px;border:1px solid #aabdc7;border-radius:6px}
+output{display:block;border-left:5px solid #008879;padding:5px 12px;margin:14px 0;background:white;font-size:18px;font-weight:650}
+small{display:block;color:#435572;font-size:13px}b{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px}
+#key{display:flex;gap:20px;justify-content:center;margin-top:8px}input{margin:0}
+@media(max-width:520px){main{grid-template-columns:1fr;gap:0;padding:12px}canvas{max-width:290px;margin:auto}}
+</style>
+<main><section><canvas width="640" height="640" aria-label="Decision regions. Use the coordinate sliders to explore the grid."></canvas><div id="key"></div></section>
+<section><label for="model">Fitted rule</label><select id="model"></select>
+<label for="x"></label><input id="x" type="range" min="0">
+<label for="y"></label><input id="y" type="range" min="0">
+<output aria-live="polite"></output><small id="score"></small>
+<small>Drag on the map or use the sliders. The first covariate increases from left to right. The second increases from bottom to top.</small></section></main>
+<script type="application/json" id="data">
+DATA
+</script>
+<script>
+const $=s=>document.querySelector(s),d=JSON.parse($('#data').textContent),n=d.x.length,c=$('canvas'),g=c.getContext('2d'),sel=$('#model'),colors=['#83dccb','#b6b9fc'],layers=[];
+d.labels.forEach((v,i)=>sel.add(new Option(v,i)));
+d.arms.forEach((v,i)=>{const s=document.createElement('span'),b=document.createElement('b');b.style.background=colors[i];s.append(b,document.createTextNode(v));$('#key').append(s)});
+for(const a of ['x','y']){const el=$('#'+a);el.max=n-1;el.value=Math.floor(n/2);el.oninput=draw}
+function draw(){
+ const m=+sel.value,z=d.scores[m],x=+$('#x').value,y=+$('#y').value,w=c.width/n;
+ if(!layers[m]){
+ const layer=document.createElement('canvas');layer.width=layer.height=c.width;
+ const p=layer.getContext('2d');
+ for(let i=0;i<n;i++)for(let j=0;j<n;j++){
+ p.fillStyle=colors[+(z[j*n+i]<=0)];p.fillRect(i*w,(n-1-j)*w,w+1,w+1)}
+ p.strokeStyle='#192958';p.lineWidth=2;p.beginPath();
+ for(let i=0;i<n-1;i++)for(let j=0;j<n-1;j++){
+ const k=j*n+i,v=[z[k],z[k+1],z[k+n+1],z[k+n]],a=[0,1,1,0],b=[0,0,1,1];let count=0;
+ for(let r=0;r<4;r++){const t=(r+1)%4;if((v[r]>0)===(v[t]>0))continue;
+ const f=v[r]/(v[r]-v[t]);p[count++%2?'lineTo':'moveTo']((i+.5+a[r]+f*(a[t]-a[r]))*w,(n-j-.5-b[r]-f*(b[t]-b[r]))*w)}
+ }p.stroke();layers[m]=layer}
+ g.drawImage(layers[m],0,0);g.beginPath();g.arc((x+.5)*w,(n-y-.5)*w,11,0,Math.PI*2);g.fillStyle='#102348';g.fill();g.lineWidth=4;g.strokeStyle='white';g.stroke();
+ const score=z[y*n+x],arm=+(score<=0);
+ $('output').textContent='Selected arm · '+d.arms[arm];$('output').style.borderColor=colors[arm];
+ $('#score').textContent='Score '+(score && Math.abs(score)<0.0005?score.toPrecision(2):score.toFixed(3))+' · grid point '+(x+1)+', '+(y+1);
+ ['x','y'].forEach((a,i)=>{$('label[for='+a+']').textContent=d.vars[i]+'   '+d[a][i?y:x].toFixed(3)})
+}
+function move(e){const r=c.getBoundingClientRect();$('#x').value=Math.floor(n*(e.clientX-r.left)/r.width);$('#y').value=n-1-Math.floor(n*(e.clientY-r.top)/r.height);draw()}
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);move(e)};c.onpointermove=e=>{if(e.buttons)move(e)};sel.onchange=draw;draw()
+</script></html>

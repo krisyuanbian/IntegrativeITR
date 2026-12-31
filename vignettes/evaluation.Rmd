@@ -1,0 +1,244 @@
+---
+title: "Evaluate and validate treatment rules"
+output:
+  rmarkdown::html_vignette:
+    fig_caption: true
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Evaluate and validate treatment rules}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6.6,
+                      fig.height = 4.2, fig.align = "center", dpi = 120)
+library(IntegrativeITR)
+```
+
+Would patients fare better if the two trials shared information?
+To answer that question, evaluate the rule learned with sharing and
+the rule learned separately on the same new patients.
+
+## Understand value, benefit and gain
+
+Suppose a rule recommends treatment B for one patient and treatment A
+for another. Reversing the rule gives the first patient A and the
+second patient B. A rule learned separately might change just one
+of those recommendations, or neither.
+
+| Measure | What does it tell us? | Function |
+|:--|:--|:--|
+| [Value](#compare-outcomes-on-new-participants) | What mean outcome would we expect if everyone followed the rule? | `evaluate_itr()` |
+| [Benefit](#interpret-a-confidence-interval) | How much higher is that mean than if everyone followed the opposite rule? | `evaluate_itr()` |
+| [Gain](#what-do-individual-level-data-from-the-other-trial-add) | How much higher is that mean than under a reference rule, such as SepL? | `gain_itr()` |
+
+We use the definitions of value and benefit in
+[Bian et al. (2026)](https://doi.org/10.1093/biomtc/ujag083).
+A rule can have a large benefit and still add little over SepL.
+Use **gain** to measure what sharing adds.
+
+<details>
+<summary>How are these measures related mathematically?</summary>
+
+Let *d(X)* be the treatment recommended for a patient with baseline
+covariates *X*. Let *Y(t)* be the outcome that patient would have
+under treatment *t*. Code the two treatments as +1 and −1, so *−d*
+reverses every recommendation. For a reference rule *r*,
+
+* **Value** is V(d) = E[Y(d(X))].
+* **Benefit** is B(d) = V(d) − V(−d).
+* **Gain** is G(d, r) = V(d) − V(r).
+
+For the same two treatments and population, V(d) + V(−d) always equals
+E[Y(+1) + Y(−1)]. Each treatment contributes once for every patient.
+Consequently, **B(d) − B(r) = 2 × G(d, r)**. The estimates need not
+satisfy this identity exactly in a finite sample because the package
+normalizes the weights separately for each rule and its opposite.
+
+</details>
+
+## Prepare the training and test samples
+
+For a model saved as `fit`, supply a matching list of independent
+test data frames in `test`. Each frame should contain the covariates,
+observed treatment and outcome, and any columns needed to determine
+treatment probabilities. If you need to choose a method and have no
+independent test sample, use [nested cross-validation](#select-and-check-a-rule).
+
+<details>
+<summary>Reproduce the two-trial example in R</summary>
+
+Study 1 compares treatment A with treatment B. Study 2 compares
+treatment B with treatment C.
+
+We fit separate learning (SepL), simple integrative learning (IntLS)
+and full integrative learning (IntLF). We use 100,000 independent
+simulated patients per study for evaluation. Both samples
+start with ten independent uniform draws `U1` through `U10` on [−1, 1].
+Each covariate equals its original draw except `X3 = 0.8 * U3 + 0.2 * U1`.
+
+```{r trials}
+library(IntegrativeITR)
+trials <- function(n, seed) {
+  d <- simulate_itr(n, rho = 0.9, seed = seed, distribution = "uniform")
+  names(d) <- c("study1", "study2")
+  for (i in 1:2)
+    d[[i]]$A <- ifelse(d[[i]]$A == 1, "B", c("A", "C")[i])
+  d
+}
+train <- trials(c(100, 100), 1249)
+model <- Y ~ X1 + X2 + X3 + X4 + X5 + X6 + X7 + X8 + X9 + X10
+fit <- fit_itr(train, formula = model, shared_treatment = "B", seed = 1249)
+test <- trials(100000, 103001)
+```
+
+</details>
+
+## Compare outcomes on new participants
+
+Here we use the [two-trial example](borrowing.html#fit-all-three-rules)
+with 100 patients in each training study. We chose this pair to illustrate
+how sharing can help. [Average results across 200 pairs](borrowing.html#compare-the-three-methods)
+show how the size of the gain varies with sample size and similarity.
+
+In a trial we observe each patient’s outcome only under the treatment
+they received. With equal randomization, estimate value by averaging
+outcomes for patients whose treatment matched the recommendation.
+Average outcomes among the remaining patients to estimate `opposite`.
+With unequal randomization, weight each outcome by the inverse
+probability of the treatment received within its group.
+
+Use `evaluate_itr()` for value, opposite and benefit. For a quick
+comparison with SepL, `borrowing_itr()` gives the gain and the fraction
+of recommendations that changed. Keep test patients out of training,
+tuning and method selection. Reusing training patients can overstate
+the gain.
+
+```{r changes, results='hide'}
+estimates <- evaluate_itr(fit, test, conf_level = 0.95)
+changes <- borrowing_itr(fit, test)
+out <- estimates[c("study", "method", "value", "opposite", "benefit")]
+out$gain <- changes$gain
+out
+```
+
+```{r changes-table, echo=FALSE}
+knitr::kable(out, digits = 3, format.args = list(nsmall = 3),
+             col.names = c("Study", "Method", "Value", "Opposite",
+                           "Benefit", "Gain vs. SepL"))
+```
+
+```{r check-results, include=FALSE}
+stopifnot(identical(out$study, changes$study), identical(out$method, changes$method))
+```
+
+In Study 1, the estimated mean outcome was **2.391** under IntLF and
+0.287 under the opposite rule. IntLF’s **benefit was 2.103** outcome
+units. Its **gain over SepL was 0.036**. IntLF and SepL agreed for
+87.2% of patients.
+
+## Interpret a confidence interval
+
+For the same IntLF rule in Study 1, we can read both 95% confidence
+intervals from `estimates`.
+
+```{r value-interval}
+result <- subset(estimates, study == "study1" & method == "IntLF")
+round(result[c("value_lower", "value_upper", "benefit_lower", "benefit_upper")], 3)
+```
+
+The 95% interval for value ranges from 2.374 to 2.407. The interval for
+benefit (2.082 to 2.125) lies above zero, supporting IntLF over its
+opposite. To assess whether IntLF improves on SepL, we need an interval
+for the paired gain.
+
+Each interval treats the fitted rule as fixed and reflects uncertainty
+from the test sample. The normal approximation assumes independent
+patients and known treatment probabilities. Check `effective_n` and
+`opposite_effective_n`. If either is small, a few patients may dominate
+the benefit estimate.
+
+## Compare SepL, IntLS and IntLF {#what-do-individual-level-data-from-the-other-trial-add}
+
+IntLS uses the other trial’s fitted rule. IntLF also uses individual-level
+covariate data from that trial. Comparing each method with SepL
+measures the total gain from sharing. Comparing IntLF with IntLS
+isolates the additional gain from using individual data.
+
+Use `reference = "all"` to estimate all three differences in each
+trial. The paired intervals account for the fact that both rules
+were evaluated on the same patients.
+
+```{r paired, fig.height=4.7, fig.cap="Estimated gains for one simulated pair. Positive values favor the first method."}
+g <- gain_itr(fit, test, reference = "all")
+plot_itr(fit, "gain", newdata = test, reference = "all")
+```
+
+Read the interval limits in `g$gain_lower` and `g$gain_upper`. In
+Study 1, the gain of 0.036 for IntLF over SepL has a 95% interval of
+0.024 to 0.049. Moving from IntLS to IntLF accounted for 0.035 of
+that gain. The gain from IntLS over SepL remains uncertain because its
+interval includes zero. In Study 2, both steps contributed to the total
+estimated gain of 0.174.
+
+By default, `gain_itr()` applies a Bonferroni adjustment across the
+six comparisons here. The intervals treat the fitted rules as fixed.
+
+## What if independent test data are unavailable? {#select-and-check-a-rule}
+
+Use [nested cross-validation](https://doi.org/10.1186/1471-2105-7-91)
+to choose a method and estimate how well that choice will work for new
+patients. The inner folds compare SepL, IntLS and IntLF. The outer folds
+evaluate the selection procedure on patients who played no part in
+choosing the method.
+
+```{r validation, results="hide"}
+cv <- cv_itr(train, formula = model, shared_treatment = "B", seed = 204)
+cv$performance[c("study", "value", "gain")]
+cv$final$choice
+```
+
+```{r cv-table, echo=FALSE}
+tab <- cv$performance[c("study", "value", "gain")]
+methods <- c(separate = "SepL", summary = "IntLS", full = "IntLF")
+tab$choice <- unname(methods[cv$final$choice[tab$study]])
+knitr::kable(tab, digits = 3, row.names = FALSE,
+             format.args = list(nsmall = 3),
+             col.names = c("Study", "Value", "Gain over SepL", "Final method"))
+```
+
+`cv$performance` evaluates the selection procedure. `cv$final$choice`
+reports the method selected using all training patients in each trial.
+The labels `separate`, `summary` and `full` refer to SepL, IntLS and IntLF,
+respectively.
+
+## How stable are the treatment recommendations? {#check-stability}
+
+Would a patient receive the same recommendation if we repeated the
+study? We [resample patients](https://doi.org/10.1214/aos/1176344552)
+within each trial, refit the rules and record how often each rule
+recommends treatment B. We use the same 40 patients per trial for all
+200 bootstrap samples.
+
+```{r stability, fig.cap="How often each rule recommends treatment B for 40 patients in Study 1."}
+profiles <- lapply(test, function(d) d[1:40, paste0("X", 1:10)])
+boot <- bootstrap_itr(fit, train, profiles = profiles, B = 200, seed = 42)
+plot_itr(boot, "stability", study = "study1")
+```
+
+Frequencies near 0% or 100% indicate a stable recommendation.
+A frequency near 50% suggests that the recommendation is sensitive to
+which patients were in the training sample.
+
+## References
+
+* Bian, Y., Zeng, D., Yang, H.-J., Williams, L. M., & Wang, Y. (2026).
+  [Integrative learning of individualized treatment rules from multiple studies with partially overlapping treatments](https://doi.org/10.1093/biomtc/ujag083).
+  *Biometrics, 82*(2), ujag083.
+* Varma, S., & Simon, R. (2006).
+  [Bias in error estimation when using cross-validation for model selection](https://doi.org/10.1186/1471-2105-7-91).
+  *BMC Bioinformatics, 7*, 91.
+* Efron, B. (1979).
+  [Bootstrap methods: Another look at the jackknife](https://doi.org/10.1214/aos/1176344552).
+  *The Annals of Statistics, 7*(1), 1–26.

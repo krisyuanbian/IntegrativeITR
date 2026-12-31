@@ -1,0 +1,126 @@
+name: IntegrativeITR package checks
+on:
+  push:
+    branches: ["main", "review-v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: 'release'
+          use-public-rspm: true
+      - name: Install build dependencies
+        shell: Rscript {0}
+        run: |
+          deps <- c("digest", "knitr", "rmarkdown", "jsonlite", "survival", "glmnet")
+          install.packages(deps, Ncpus = 2L)
+          stopifnot(all(vapply(deps, requireNamespace, logical(1), quietly = TRUE)))
+      - name: Build package and extract rendered guides
+        run: |
+          R CMD build .
+          tar -xzf IntegrativeITR_*.tar.gz --wildcards 'IntegrativeITR/inst/doc/*.html'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: review-source
+          path: |
+            IntegrativeITR_*.tar.gz
+            IntegrativeITR/inst/doc/*.html
+          retention-days: 14
+  check:
+    needs: source
+    name: "IntegrativeITR / ${{ matrix.os }} / R ${{ matrix.r }}"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, r: 'devel'}
+          - {os: windows-latest, r: 'release'}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.r }}
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-tinytex@v2
+        if: runner.os == 'Linux'
+        env:
+          TINYTEX_INSTALLER: TinyTeX
+      - name: Set up PDF and HTML checks
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tidy qpdf libcurl4-openssl-dev libnode-dev
+          if ! kpsewhich zi4.sty; then
+            tlmgr update --self
+            tlmgr install inconsolata
+          fi
+          kpsewhich zi4.sty
+          Rscript -e 'install.packages("V8", Ncpus = 2L); stopifnot(requireNamespace("V8", quietly = TRUE))'
+      - uses: actions/download-artifact@v7
+        with:
+          name: review-source
+      - name: Install vignette dependencies
+        shell: Rscript {0}
+        run: |
+          deps <- c("digest", "knitr", "rmarkdown", "jsonlite", "survival", "glmnet")
+          install.packages(deps, Ncpus = 2L)
+          stopifnot(all(vapply(deps, requireNamespace, logical(1), quietly = TRUE)))
+      - name: Check release-built source package
+        shell: bash
+        run: |
+          set -eu
+          flags="--as-cran --no-manual"
+          if [ "$RUNNER_OS" = "Linux" ]; then flags="--as-cran"; fi
+          R CMD check $flags IntegrativeITR_*.tar.gz || result=$?
+          if [ -n "${result:-}" ]; then
+            tail -n 55 IntegrativeITR.Rcheck/*manual*.log IntegrativeITR.Rcheck/tests/*.fail 2>/dev/null || true
+            if [ "$RUNNER_OS" = "Linux" ]; then R CMD Rd2pdf --no-preview . || true; fi
+          fi
+          if [ -f IntegrativeITR.Rcheck/00check.log ]; then
+            cat IntegrativeITR.Rcheck/00check.log >> "$GITHUB_STEP_SUMMARY"
+            awk '/^\* |^Status:/{show=($0 ~ /Status:|WARNING|NOTE|ERROR/)} show{print "::notice::" $0}' IntegrativeITR.Rcheck/00check.log
+            if grep -Eq 'WARNING|ERROR' IntegrativeITR.Rcheck/00check.log; then result=1; fi
+          fi
+          exit "${result:-0}"
+      - name: Check version, methods citation, authorship, help and guides
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/itr-library"
+          R CMD INSTALL -l "$RUNNER_TEMP/itr-library" IntegrativeITR_*.tar.gz
+          export R_LIBS="$RUNNER_TEMP/itr-library"
+          Rscript --vanilla tools/check-installed.R
+          Rscript --vanilla replication/biometrics.R --quick
+          Rscript --vanilla replication/quickstart.R
+          Rscript --vanilla replication/summary-sharing.R
+      - name: Check serial and parallel parity on installed package
+        shell: bash
+        run: |
+          export R_LIBS="$RUNNER_TEMP/itr-library"
+          Rscript --vanilla tools/benchmark.R --parallel
+          Rscript --vanilla tools/check-iteration-limits.R
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: IntegrativeITR-${{ matrix.os }}-checks
+          path: |
+            IntegrativeITR_*.tar.gz
+            IntegrativeITR.Rcheck/00*.log
+            IntegrativeITR.Rcheck/*manual*.pdf
+            IntegrativeITR.Rcheck/tests/*.Rout*
+          retention-days: 14

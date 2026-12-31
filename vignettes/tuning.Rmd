@@ -1,0 +1,223 @@
+---
+title: "Loss functions, penalties and starting values"
+output:
+  rmarkdown::html_vignette:
+    fig_caption: true
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Loss functions, penalties and starting values}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6.6,
+                      fig.height = 4.2, fig.align = "center", dpi = 120)
+library(IntegrativeITR)
+```
+
+Start with the learning method and decide how you will evaluate it.
+For the two-trial analysis in [Bian et al. (2026)](https://doi.org/10.1093/biomtc/ujag083),
+the defaults fit linear rules with Huberized hinge loss and tune the
+penalties by three-fold cross-validation.
+
+| What do you want to change? | Argument |
+|:--|:--|
+| How the fit penalizes an incorrect recommendation | [`loss`](#choose-a-loss-function) |
+| The strength of regularization and sharing | [`lambda`, `kappa` and `kappa2`](#choose-the-penalty-and-kernel) |
+| The shape of the decision boundary | [`kernel`](#choose-the-shape-of-the-decision-boundary) |
+| How each patient’s baseline outcome is estimated | [`nuisance_lambda` and `crossfit`](#regularize-the-baseline-regression) |
+| Where the optimization begins | [`start`](#choose-starting-values) |
+
+## Choose a loss function
+
+The **margin** measures how strongly the decision score agrees with the
+training label. Multiply the score by the label (+1 or −1). A positive
+margin means the rule favors the treatment indicated by the label.
+For residual weighted learning, that label can differ from the treatment
+the patient received.
+
+Squared loss and squared hinge coincide up to a margin of 1. Beyond
+1, squared loss rises again while squared hinge stays at zero.
+Use the checkboxes to show or hide individual curves.
+
+```{r loss-curves, echo=FALSE, results='asis'}
+source(system.file("examples", "loss-curves.R", package = "IntegrativeITR",
+                   mustWork = TRUE), local = TRUE)
+loss_chart()
+```
+
+The dotted line marks the decision boundary. Each curve shows the loss
+before weighting. To check a few values in R, use `itr_loss()`.
+
+```{r margin-cost}
+library(IntegrativeITR)
+u <- c(-1, 0, 1, 2)
+data.frame(margin = u, squared = itr_loss(u, "l2"),
+           squared_hinge = itr_loss(u, "squared_hinge"))
+```
+
+| `loss` | What changes as the margin increases? |
+|:--|:--|
+| `"huber"` | **Huberized hinge.** The loss falls linearly below −1, then curves smoothly to zero at 1. |
+| `"hinge"` | **Hinge.** The loss falls in a straight line to zero at 1. |
+| `"squared_hinge"` | **Squared hinge.** Squaring the hinge puts more weight on large errors. |
+| `"l2"` | **Squared.** The loss reaches its minimum at 1 and rises again. |
+| `"logit"` | **Logistic.** The loss decreases smoothly and approaches zero. |
+| `"exponential"` | **Exponential.** Large negative margins carry a steep penalty. |
+| `"dwd"` | **Distance-weighted discrimination.** The loss falls linearly up to 1, then decreases as the reciprocal of the margin. |
+| `"ramp"` | **Ramp.** The loss falls linearly from 1 to 0. The transition width is `ramp_width` (default 2). |
+| `"smooth_ramp"` | **Smoothed ramp.** The loss falls smoothly from 2 at −1 to 0 at 1. |
+
+[Zhou and Kosorok (2017)](https://arxiv.org/abs/1711.10654)
+describe the first seven losses. Both ramp losses cap the penalty for
+large errors. Both are nonconvex, so the fit can depend on the starting
+values.
+
+For the original OWL formulation, use `method = "OWL"` and `loss = "hinge"`.
+Here we fit RWL in one trial using the smoothed ramp loss from
+[Zhou et al. (2017)](https://doi.org/10.1080/01621459.2015.1093947).
+IntegrativeITR uses its own optimizer and tuning procedure.
+
+```{r fit-loss}
+trials <- simulate_itr(c(100, 200), rho = 0.9, seed = 1242,
+                       distribution = "uniform")
+fit <- fit_single_itr(trials[[1]], method = "RWL", loss = "smooth_ramp",
+                      seed = 1242)
+```
+
+To compare two losses, use the same training folds and penalty grids for
+both fits. Then [compare the rules’ estimated values](evaluation.html)
+on the same new patients. Training losses on different scales cannot tell you which rule will give patients a better outcome.
+
+## Choose the penalty and kernel
+
+| Argument | What it controls |
+|:--|:--|
+| `lambda` | How much the fit penalizes large coefficients. The intercept is unpenalized. |
+| `kappa` | How strongly the other trial’s SepL rule influences the outcome adjustment in IntLS. |
+| `kappa2` | How strongly IntLF penalizes disagreement about the shared treatment. |
+
+IntLF compares the rules using each participant’s baseline covariates
+in the other trial. To fit both rules, `fit_itr()` needs covariates,
+treatment assignments and outcomes from both trials. If the other site
+can share only its fitted linear rule, [use IntLS with `donor`](borrowing.html#share-a-fitted-rule-between-sites).
+
+Supply one number to fix a penalty or a vector to let cross-validation
+choose among values. By default `kappa2` uses the same candidate values
+as `kappa`. Include zero to allow the study to decline that sharing step.
+At zero, the published procedure refits the rule and the enhanced
+procedure retains the previous rule.
+
+### Read the selected penalties
+
+For the two simulated trials, try three candidate values at each step.
+The package first tunes SepL, then IntLS and finally IntLF. Each trial
+can select a different penalty, even when both use the same grid.
+
+```{r penalty-grid}
+tuned <- fit_itr(trials, lambda = c(0.01, 0.05, 0.2),
+                 kappa = c(0, 0.05, 0.2), kappa2 = c(0, 0.1, 0.5),
+                 folds = 3, seed = 1242)
+chosen <- summary(tuned)
+chosen$cv_value <- round(chosen$cv_value, 3)
+chosen[c("study", "method", "parameter", "selected", "cv_value")]
+```
+
+In Study 1, IntLS selects `kappa = 0.2`, the largest value we tried.
+Before settling on that choice, try extending the grid above 0.2.
+IntLF selects `kappa2 = 0`, so it adds no penalty for disagreement.
+The rule still uses the information shared at the IntLS step.
+
+The `cv_value` column gives the mean estimated value across validation
+folds at each selected penalty. We used these folds to tune the rules.
+To estimate how much patients might gain, [evaluate the fitted rules](evaluation.html)
+on independent data or use nested cross-validation.
+
+### Choose the shape of the decision boundary
+
+The default is a linear rule with a ridge penalty (`alpha = 0`). For
+a linear rule, use `alpha = 1` for lasso or a value between 0 and 1 for
+elastic net. Both options work with Huberized hinge, squared hinge,
+squared, logistic, exponential and DWD losses. The presets
+`"logit.lasso"` and `"l2.lasso"` change the penalty and keep the same
+loss curve.
+
+For a curved decision boundary, try `kernel = "rbf"`. Gaussian kernels,
+ordinary hinge and both ramp losses require ridge regularization. Use
+positive `lambda` values for all losses except `"huber"` and `"l2"`,
+which also allow zero.
+
+For Q-learning (`method = "Q"`), omit `loss`. Q-learning uses squared
+error to predict the outcome under each treatment.
+
+## Regularize the baseline regression
+
+Residual weighted learning uses the difference between each observed
+outcome and its baseline prediction. With 120 covariates and 90 patients,
+ordinary least squares can fit every training outcome exactly. RWL
+would then have no residual variation to learn from.
+
+Use `nuisance_lambda` to shrink the slopes in the baseline regression.
+With `crossfit = 3`, the package divides patients into three groups.
+It predicts outcomes in each group using a regression fitted on the
+other two. This keeps each patient’s own outcome out of their prediction.
+
+```{r baseline}
+wide <- simulate_itr(c(90, 120), p = 120, seed = 89)
+rwl <- fit_single_itr(wide[[1]], method = "RWL",
+                      nuisance_lambda = 0.1, crossfit = 3,
+                      crossfit_seed = 713, lambda = c(0.01, 0.05, 0.2))
+```
+
+Here we fix the baseline penalty at 0.1. Cross-validation chooses
+`lambda` for the treatment rule. The package repeats cross-fitting
+inside each training split. To compare baseline penalties, use a
+separate validation sample or [nested cross-validation](evaluation.html#select-and-check-a-rule).
+
+The same options apply to SepL, IntLS, IntLF and AOL. For IntLS and
+IntLF, cross-fitting applies to the baseline regression only. The
+package still learns the other trial’s rule in a separate step.
+
+## Check the fitting protocol
+
+Inspect `fit$protocol` and `summary(fit)` to see which settings the fit
+used. The default `"biometrics"` protocol follows the paper’s simulation
+procedure. The `"application"` protocol uses the settings from its
+two-trial application. Choose the covariate distribution separately
+in `simulate_itr()`.
+
+If you omit `protocol`, the package switches to `"enhanced"` when you
+change the loss, standardize covariates, set `alpha` above zero, or
+use ridge regularization or cross-fitting for the baseline regression.
+Estimated treatment probabilities, OWL, RWL, AOL and Q-learning also
+use `"enhanced"`.
+
+## Choose starting values
+
+By default (`start = "previous"`), IntLS starts from the target trial’s
+fitted SepL coefficients and IntLF starts from IntLS. Use `start = "SepL"`
+to start both stages from SepL, or `start = "zero"` to start both at
+zero. The loss and penalties stay the same.
+
+In the published protocols, the default starting values for IntLS and
+IntLF come from the preceding fit on the full trial. In the enhanced
+protocol, each tuning fold starts at zero. This keeps held-out outcomes
+from influencing the starting coefficients. Your choice of `start`
+still applies when fitting the final rule. Ordinary hinge, linear ramp
+and ridge least squares use their own initialization.
+
+## References
+
+* Bian, Y., Zeng, D., Yang, H.-J., Williams, L. M., & Wang, Y. (2026).
+  [Integrative learning of individualized treatment rules from multiple studies with partially overlapping treatments](https://doi.org/10.1093/biomtc/ujag083).
+  *Biometrics, 82*(2), ujag083.
+* Zhou, X., & Kosorok, M. R. (2017).
+  [Augmented outcome-weighted learning for optimal treatment regimes](https://arxiv.org/abs/1711.10654).
+  arXiv:1711.10654.
+* Zhou, X., Mayer-Hamblett, N., Khan, U., & Kosorok, M. R. (2017).
+  [Residual weighted learning for estimating individualized treatment rules](https://doi.org/10.1080/01621459.2015.1093947).
+  *Journal of the American Statistical Association, 112*(517), 169–187.
+* Hoerl, A. E., & Kennard, R. W. (1970).
+  [Ridge regression: Biased estimation for nonorthogonal problems](https://doi.org/10.1080/00401706.1970.10488634).
+  *Technometrics, 12*(1), 55–67.

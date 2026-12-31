@@ -1,0 +1,93 @@
+url: https://yuanbian.netlify.app/integrativeitr/
+repo:
+  url:
+    home: https://github.com/krisyuanbian/IntegrativeITR/
+    source: https://github.com/krisyuanbian/IntegrativeITR/blob/main/
+    issue: https://github.com/krisyuanbian/IntegrativeITR/issues/
+news:
+  cran_dates: false
+template:
+  bootstrap: 5
+  bslib:
+    primary: "#006d70"
+    link-color: "#006d70"
+    base_font: "system-ui"
+    heading_font: "system-ui"
+authors:
+  Yuan Bian:
+    href: https://yuanbian.netlify.app/
+  Donglin Zeng:
+    href: https://sph.umich.edu/faculty-profiles/zeng-donglin.html
+  Yuanjia Wang:
+    href: https://blogs.cuit.columbia.edu/yw2016/
+navbar:
+  structure:
+    left: [tutorials, functions]
+    right: [search, repository]
+  components:
+    tutorials:
+      text: Tutorials
+      menu:
+        - text: "Two trials with a shared treatment"
+          href: articles/borrowing.html
+        - text: "Secondary outcomes and different covariates"
+          href: articles/related.html
+        - text: "Single-trial methods"
+          href: articles/single-trial.html
+        - text: "Treatment probabilities"
+          href: articles/assignment.html
+        - text: "Loss functions and tuning"
+          href: articles/tuning.html
+        - text: "Evaluation and validation"
+          href: articles/evaluation.html
+    functions:
+      text: Functions
+      href: reference/index.html
+    repository:
+      text: GitHub
+      href: https://github.com/krisyuanbian/IntegrativeITR
+reference:
+- title: Start here
+  contents:
+  - IntegrativeITR-package
+- title: Fit and predict
+  contents:
+  - fit_itr
+  - fit_gao_itr
+  - fit_qiu_itr
+  - fit_single_itr
+  - predict.itr_fit
+  - itr_loss
+- title: Inspect and evaluate
+  contents:
+  - explore_itr
+  - plot_itr
+  - agreement_itr
+  - gain_itr
+  - evaluate_itr
+  - compare_itr
+  - borrowing_itr
+  - cv_itr
+  - bootstrap_itr
+- title: Prepare trials and exchange rules
+  contents:
+  - simulate_itr
+  - observed_probability
+  - propensity_model
+  - export_itr
+articles:
+- title: "Treatment rules"
+  navbar: ~
+  contents:
+  - borrowing
+  - related
+  - single-trial
+- title: "Fitting and evaluation"
+  navbar: ~
+  contents:
+  - assignment
+  - tuning
+  - evaluation
+home:
+  sidebar:
+    html: pkgdown/sidebar.html

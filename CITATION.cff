@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "If you use IntegrativeITR in your research, please cite the methods paper and the R package."
+title: "IntegrativeITR"
+type: software
+license: GPL-3.0-only
+version: "0.1.0"
+repository-code: "https://github.com/krisyuanbian/IntegrativeITR"
+url: "https://yuanbian.netlify.app/integrativeitr/"
+authors:
+  - family-names: Bian
+    given-names: Yuan
+  - family-names: Zeng
+    given-names: Donglin
+  - family-names: Wang
+    given-names: Yuanjia
+contact:
+  - family-names: Bian
+    given-names: Yuan
+    email: "yuan.bian@alumni.utoronto.ca"
+preferred-citation:
+  type: article
+  title: "Integrative learning of individualized treatment rules from multiple studies with partially overlapping treatments"
+  authors:
+    - family-names: Bian
+      given-names: Yuan
+    - family-names: Zeng
+      given-names: Donglin
+    - family-names: Yang
+      given-names: Hyun-Joon
+    - family-names: Williams
+      given-names: Leanne M.
+    - family-names: Wang
+      given-names: Yuanjia
+  journal: Biometrics
+  volume: 82
+  issue: 2
+  year: 2026
+  start: ujag083
+  doi: 10.1093/biomtc/ujag083

@@ -1,0 +1,297 @@
+---
+title: "Two trials with a shared treatment"
+output:
+  rmarkdown::html_vignette:
+    fig_caption: true
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Two trials with a shared treatment}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6.6,
+                      fig.height = 4.2, fig.align = "center", dpi = 120)
+library(IntegrativeITR)
+results <- read.csv(system.file("extdata", "uniform-linear.csv",
+                               package = "IntegrativeITR", mustWork = TRUE))
+methods <- c("SepL", "IntLS", "IntLF")
+lead <- subset(results, n1 == 100 & n2 == 100 & rho == .9)
+values <- as.matrix(lead[paste0("value_", methods)])
+errors <- as.matrix(lead[methods])
+stopifnot(identical(lead$trial, 1:2), all(is.finite(values)), all(is.finite(errors)))
+```
+
+Suppose Study 1 compares treatment A with treatment B, while Study 2
+compares treatment B with treatment C. Can evidence from Study 2 help us
+choose between A and B for a patient in Study 1?
+
+We’ll fit three individualized treatment rules (ITRs) for each trial
+and compare their recommendations. If the other trial can share only
+its fitted rule, you can [use that rule directly](#share-a-fitted-rule-between-sites).
+
+## What do the trials share?
+
+Consider how we might learn a rule for Study 1.
+
+* **Separate learning (SepL)** uses only data from Study 1.
+* **Simple integrative learning (IntLS)** uses Study 2’s fitted SepL
+  rule as a summary. For patients in Study 1, it adjusts the training
+  outcomes to encourage agreement with Study 2 about whether to choose B.
+* **Full integrative learning (IntLF)** also uses individual-level data
+  from Study 2. It applies both rules to each participant’s baseline
+  covariates and penalizes disagreement about B. The penalty depends
+  on the signs and magnitudes of the two decision scores.
+
+To learn a rule for Study 2, reverse the roles of the trials. Both
+rules decide whether to recommend B. If they both favor the alternative,
+the recommendation is A in Study 1 and C in Study 2.
+
+## When does sharing help?
+
+Each simulated trial includes 10 baseline covariates. The optimal
+treatment rule in each trial depends only on the first two, `X1` and
+`X2`. We use all 10 covariates when fitting the rules.
+
+Each point in the figure represents a possible patient. Below the solid
+line, treatment B is better than treatment A in Study 1. Below the dashed
+line, treatment B is better than treatment C in Study 2.
+
+```{r boundaries, echo=FALSE, results='asis'}
+source(system.file("examples", "boundaries.R", package = "IntegrativeITR",
+                   mustWork = TRUE), local = TRUE)
+boundary_chart()
+```
+
+The parameter ρ controls how strongly `X2` affects the treatment
+difference in Study 2. At ρ = 0.9 the optimal rules disagree about B
+for only 1.4% of patients. At ρ = 0.5 that proportion rises to 12.5%.
+The blue and orange regions show where encouraging agreement could
+lead to a worse recommendation.
+
+<details>
+<summary>How we generated the patient data and calculated disagreement</summary>
+
+For both training and testing, we draw ten independent values `U1`
+through `U10` uniformly from −1 to 1. Each covariate equals its
+corresponding draw except `X3 = 0.8 * U3 + 0.2 * U1`.
+
+The optimal rule recommends B when `0.2 - X1 - 2 * X2` is positive in
+Study 1, or when `0.2 - X1 - 2 * rho * X2` is positive in Study 2.
+Since `X1` and `X2` are independent and uniform, the area between the
+two lines inside the square divided by the area of the square gives
+the probability of disagreement. The lines come from the simulation
+model. The fitted rules below must learn from a finite sample.
+
+</details>
+
+## Compare the three methods
+
+We simulated 200 pairs of trials for each setting and evaluated each
+rule on 100,000 new patients per trial. Study 1 always had 100 patients.
+We varied the size of Study 2 and the similarity of the
+treatment effects.
+
+A rule’s **value** is the mean outcome we expect if everyone follows
+it. Higher values are better. **Value RMSE** measures how far a rule’s
+value falls short of the optimal value across trial pairs. Lower RMSE
+is better.
+
+<div class="tutorial-static">
+
+With 100 patients in each trial and ρ = 0.9, both studies had the
+highest mean value and lowest RMSE with IntLF.
+
+```{r main-comparison, echo=FALSE}
+comparison <- lapply(1:2, function(j) {
+  data.frame(Study = j, Method = methods, Value = sprintf("%.3f", values[j, ]),
+             Gain = c("Reference", sprintf("%+.3f", values[j, -1] - values[j, 1])),
+             Error = sprintf("%.3f", errors[j, ]))
+})
+knitr::kable(do.call(rbind, comparison),
+             col.names = c("Study", "Method", "Mean value", "Gain vs. SepL", "Value RMSE"),
+             align = c("l", "l", "r", "r", "r"), row.names = FALSE)
+```
+
+</div>
+
+* **Does a larger second trial help Study 1?** At ρ = 0.9, IntLF
+  reduced Study 1’s RMSE relative to SepL by 21.0% when Study 2 enrolled
+  100 patients. The reduction rose to 28.0% with 200 patients and was
+  26.7% with 300.
+* **How much does similarity matter?** With 100 patients per trial,
+  IntLF reduced RMSE in Study 1 by 21.0% at ρ = 0.9 and by 12.5% at
+  ρ = 0.7. At ρ = 0.5, the two methods performed about equally.
+* **Can sharing hurt?** At ρ = 0.3, IntLF increased RMSE by 31.5%
+  in Study 1 but reduced it by 11.9% in Study 2. This is why we
+  evaluate each trial separately.
+
+## Fit SepL, IntLS and IntLF {#fit-all-three-rules}
+
+Pass both trial data frames to `fit_itr()` as a named list, for example
+`train <- list(study1 = trial1, study2 = trial2)`. Here `Y` is the outcome,
+`A` is the assigned treatment and `X1` through `X10` are baseline covariates.
+Both trials use [equal randomization](assignment.html#specify-treatment-probabilities).
+
+To follow along, create the `train` and `test` lists below. We chose
+a pair with 100 patients per trial and ρ = 0.9 to illustrate how
+both sharing steps can help. The [evaluation guide](evaluation.html#prepare-the-training-and-test-samples)
+uses the same pair.
+
+```{r load-library}
+library(IntegrativeITR)
+```
+
+<details>
+<summary>Run this example in R</summary>
+
+```{r trials}
+trials <- function(n, seed) {
+  d <- simulate_itr(n, rho = 0.9, seed = seed, distribution = "uniform")
+  names(d) <- c("study1", "study2")
+  for (i in 1:2)
+    d[[i]]$A <- ifelse(d[[i]]$A == 1, "B", c("A", "C")[i])
+  d
+}
+train <- trials(c(100, 100), 1249)
+test <- trials(100000, 103001)
+```
+
+</details>
+
+Set `shared_treatment = "B"` to identify the treatment that the trials
+have in common. One call fits all three methods.
+
+```{r fit-pair}
+model <- Y ~ X1 + X2 + X3 + X4 + X5 + X6 + X7 + X8 + X9 + X10
+fit <- fit_itr(train, formula = model, shared_treatment = "B", seed = 1249)
+```
+
+Use `summary(fit)` to inspect the penalties selected by three-fold
+cross-validation. Use `coef()` to see how each covariate contributes
+to a linear decision score.
+
+```{r coefficients}
+round(coef(fit, method = "IntLF")[c("(Intercept)", "X1", "X2"), ], 3)
+```
+
+The slope for `X2` is negative in both trials. Holding the other
+covariates fixed, increasing `X2` lowers the score for treatment B.
+The [tuning guide](tuning.html#choose-the-penalty-and-kernel) explains
+how the penalties control sharing.
+
+## Predict a treatment
+
+Which recommendations in Study 1 change when its rule uses information
+from Study 2? Here `test$study1` contains new patients from Study 1.
+Pass their baseline covariates to `predict()` and specify the study and method.
+
+```{r recommendations, results='hide'}
+patients <- test$study1[, paste0("X", 1:10)]
+recommendations <- data.frame(
+  SepL  = predict(fit, patients, study = "study1", method = "SepL"),
+  IntLS = predict(fit, patients, study = "study1", method = "IntLS"),
+  IntLF = predict(fit, patients, study = "study1", method = "IntLF")
+)
+examples <- which(!duplicated(recommendations))
+recommendations[examples, ]
+```
+
+```{r recommendation-table, echo=FALSE}
+knitr::kable(data.frame(patient = examples, recommendations[examples, ]),
+             row.names = FALSE)
+```
+
+The table shows the first patient with each distinct pattern of
+recommendations. For patient 5, SepL and IntLS recommend B. Using
+individual-level data from Study 2 changes the recommendation to A.
+
+By default, `predict()` returns treatment labels. For the IntLF decision
+scores on these same patients, request `type = "score"`.
+
+```{r scores}
+score <- predict(fit, patients[examples, ], study = "study1",
+                 method = "IntLF", type = "score")
+sprintf("%.3f", score)
+```
+
+A positive score recommends B. A zero or negative score recommends A
+in Study 1 and C in Study 2. For these three methods, the magnitude of
+the score has no direct interpretation as a probability or treatment effect.
+
+## Fit IntLS using a published or shared rule {#share-a-fitted-rule-between-sites}
+
+To fit IntLS in Study 1, you need its individual patient data and
+Study 2’s fitted rule. If privacy restrictions prevent the investigators
+from sharing patient records, they may still be able to share a linear
+rule. You can also reconstruct the rule from coefficients reported in
+a paper.
+
+### Use a rule reported in a paper
+
+Suppose a paper recommends B over C when `0.1 + 0.2 * X1 - 0.4 * X2`
+is positive. Check that the outcome direction, treatment coding and
+covariate definitions match your study. Enter the reported intercept
+and slopes in `itr_rule()`, then pass that rule as `donor`. These
+illustrative coefficients let us fit IntLS using only Study 1 records.
+
+```{r published-rule}
+reported <- itr_rule(c("(Intercept)" = 0.1, X1 = 0.2, X2 = -0.4),
+                     shared_treatment = "B")
+local_fit <- fit_itr(train$study1, Y ~ X1 + X2, shared_treatment = "B",
+                     donor = reported, seed = 1249)
+predict(local_fit, patients[1:3, ], method = "IntLS")
+```
+
+If the study standardized its covariates, pass the original means and
+scale factors to `itr_rule()` as `center` and `scale`. Knowing how often
+the published rule recommends B is insufficient. You need to be able
+to apply it to each patient in Study 1.
+
+### Import a rule shared by another study
+
+If the investigators used IntegrativeITR, they can send the exported
+rule along with its covariate definitions. Here we return to all ten
+covariates in the original example.
+
+**In Study 2**, fit a linear rule and export it.
+
+```{r exchange-donor}
+study2_fit <- fit_itr(train["study2"], model, method = "SepL",
+                      shared_treatment = "B", folds = fit$folds["study2"])
+rule <- export_itr(study2_fit)
+```
+
+**In Study 1**, pass the rule you received to `fit_itr()`. We use
+the same folds as before so the coefficients can be compared directly.
+
+```{r exchange-receiver}
+local <- fit_itr(train["study1"], model, donor = rule,
+                 shared_treatment = "B", folds = fit$folds["study1"])
+identical(coef(local)[, 1], coef(fit, "IntLS")[, "study1"])
+```
+
+```{r exchange-check, include=FALSE}
+stopifnot(identical(coef(local)[, 1], coef(fit, "IntLS")[, "study1"]))
+```
+
+Study 1 recovers the same IntLS coefficients. The exported rule contains
+coefficients, covariate coding, scaling and the shared treatment label.
+Gaussian kernel rules retain individual covariates as kernel centers,
+so `export_itr()` only accepts linear fits.
+
+For IntLF, the agreement calculation uses each participant’s baseline
+covariates. To fit both rules, `fit_itr()` requires covariates, treatment
+assignments and outcomes from both trials.
+
+To work with your own data, start with [treatment probabilities](assignment.html).
+Next, [choose a loss and tune the penalties](tuning.html),
+[compare rules on new participants](evaluation.html) or
+[explore related integrative methods](related.html).
+
+## References
+
+* Bian, Y., Zeng, D., Yang, H.-J., Williams, L. M., & Wang, Y. (2026).
+  [Integrative learning of individualized treatment rules from multiple studies with partially overlapping treatments](https://doi.org/10.1093/biomtc/ujag083).
+  *Biometrics, 82*(2), ujag083.

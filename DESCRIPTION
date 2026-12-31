@@ -1,0 +1,33 @@
+Package: IntegrativeITR
+Type: Package
+Title: Integrative Learning of Individualized Treatment Rules Across Trials
+Version: 0.1.0
+Authors@R: c(
+    person("Yuan", "Bian", email = "yuan.bian@alumni.utoronto.ca",
+           role = c("aut", "cre")),
+    person("Donglin", "Zeng", role = "aut"),
+    person("Yuanjia", "Wang", role = "aut"))
+Description: Learns individualized treatment rules for two randomized
+    trials that share a treatment. Estimates whether using information
+    from both trials improves expected outcomes compared with learning
+    each rule separately. Implements the methods of Bian et al. (2026)
+    <doi:10.1093/biomtc/ujag083> for sharing fitted rules and individual-level
+    data on baseline covariates. Also fits linear rules using secondary
+    outcomes or trials with different sets of covariates. Supports
+    linear and Gaussian kernel rules, nested
+    validation and bootstrap resampling. For one randomized trial, fits
+    separate learning (SepL), outcome weighted learning (OWL), residual
+    weighted learning (RWL), augmented outcome weighted learning (AOL)
+    and single-stage Q-learning rules. For observational studies,
+    estimates treatment probabilities separately within each study
+    by logistic regression with optional lasso or ridge regularization.
+URL: https://yuanbian.netlify.app/integrativeitr/,
+    https://github.com/krisyuanbian/IntegrativeITR
+BugReports: https://github.com/krisyuanbian/IntegrativeITR/issues
+License: GPL-3
+Encoding: UTF-8
+Depends: R (>= 4.1.0)
+Imports: stats, graphics, parallel, digest
+Suggests: knitr, rmarkdown, jsonlite, survival, glmnet
+VignetteBuilder: knitr, rmarkdown
+NeedsCompilation: no

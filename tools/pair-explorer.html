@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>When does sharing help? | IntegrativeITR</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.4 system-ui,sans-serif;color:#132c4d;background:#f3f7f9}
+main{max-width:890px;margin:auto;padding:clamp(12px,3.3vw,28px)}
+header,footer,.flex{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(18px,3.8vw,24px);line-height:1.25;letter-spacing:-.035em}
+label{font-size:12px;display:block;color:#3b5469;font-weight:600}
+select{font:600 14px system-ui;color:#122849;background:white;padding:8px 10px;border:1px solid #aec7ce;border-radius:7px;display:block;margin-top:4px}
+button{font:inherit;color:inherit;border:0;cursor:pointer}button:focus-visible,select:focus-visible{outline:3px solid #c58323;outline-offset:3px}
+main > [role="group"]{display:flex;gap:6px;margin:16px 0}
+button.target{background:#deeaef;font-weight:600;flex:1;padding:9px 6px;border-radius:7px;font-size:14px}
+button.target[aria-pressed="true"]{color:white;background:#153453}
+.chart{background:#fff;border:1px solid #d5e3eb;border-radius:12px;padding:14px}
+.row{display:grid;grid-template-columns:115px 1fr 80px;align-items:center;gap:10px;width:100%;padding:10px 7px;border-radius:6px;background:none;text-align:left;font-size:14px;font-weight:550}
+.row[aria-pressed=true]{background:#e8f3f2;box-shadow:inset 3px 0 0 #027669}.row:hover{background:#f1f5f7}
+.key{font-size:12px;color:#536a7c;font-weight:500;padding-top:0}
+.track{position:relative;display:block;height:15px;background:linear-gradient(to right,transparent 49.7%,#90a5b2 49.7%,#90a5b2 50.3%,transparent 50.3%)}
+.bar{position:absolute;top:2px;height:11px;border-radius:3px}
+.num{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.axis{font-variant-numeric:tabular-nums;display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:550}
+.details{margin-top:12px;padding:3px 7px}#note{font-size:13px;margin:0 0 9px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.metric{font-size:12px;color:#455d73}.metric b{display:block;font-variant-numeric:tabular-nums;color:#112d4d;font-size:19px}
+footer{font-size:12px;color:#4b6477;margin-top:12px;line-height:1.5}
+@media(max-width:530px){.row{grid-template-columns:84px 1fr 64px;gap:4px;padding:11px 4px;font-size:12px}.key,.axis{font-size:10px}.chart{padding:8px}.metric b{font-size:16px}button.target{font-size:12px}.metrics{gap:6px}.row[aria-pressed=true]{box-shadow:inset 2px 0 #027669}label,select{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Change in expected outcome</h1>
+<label>Compare rules<select id="contrast">
+<option value="IntLF/SepL">IntLF (full) vs SepL</option>
+<option value="IntLS/SepL">IntLS (simple) vs SepL</option>
+<option value="IntLF/IntLS">IntLF (full) vs IntLS (simple)</option>
+</select></label>
+</header>
+<div role="group" aria-label="Target trial">
+<button class="target" data-target="small" aria-pressed="true">A vs B &nbsp;·&nbsp; n = 100</button>
+<button class="target" data-target="large" aria-pressed="false">B vs C &nbsp;·&nbsp; n = 300</button>
+</div>
+<div class="chart">
+<div class="row key"><span>Effects</span><span class="axis"><span>−0.04</span><span>0</span><span>+0.04</span></span><span class="num">Mean gain</span></div>
+<div id="rows" role="group" aria-label="Choose an effect correlation to inspect"></div>
+</div>
+<div class="details" aria-live="polite">
+<p id="note"></p>
+<div class="metrics">
+<div class="metric">Higher value<b id="higher"></b></div>
+<div class="metric">Lower value<b id="lower"></b></div>
+<div class="metric">Same value<b id="same"></b></div>
+</div>
+</div>
+<footer>Each row averages 200 fitted trial pairs. Choose a row for the breakdown. Positive gain favors the first rule.</footer>
+<noscript>Enable JavaScript to explore the results, or read the table in the validation report.</noscript>
+</main>
+<script>
+const data = __PAIR_DATA__;
+const lookup = id => document.getElementById(id);
+const terms = {1:"Aligned",0.5:"Related",0:"Uncorrelated","-1":"Opposite"};
+let target="small", rho=1;
+function draw() {
+  const subset=data.filter(d => d.study===target && d.method+"/"+d.reference===lookup("contrast").value);
+  const panel=lookup("rows");
+  panel.replaceChildren();
+  for (const x of subset.sort((a,b)=>b.rho-a.rho)){
+    const row=document.createElement("button");
+    row.className="row";
+    row.dataset.rho=x.rho;
+    const color=x.gain<0?"#a54b22":"#086d66";
+    const width=Math.abs(x.gain)*100/.08;
+    const start=x.gain<0?50-width:50;
+    const signed=(x.gain>0?"+":"")+x.gain.toFixed(x.gain && Math.abs(x.gain)<0.0005 ? 4 : 3);
+    row.innerHTML='<span>'+terms[x.rho]+'</span><span class="track"><span class="bar" style="left:'+start+'%;width:'+width+'%;background:'+color+'"></span></span><span class="num" style="color:'+color+'">'+signed+'</span>';
+    row.setAttribute("aria-label",terms[x.rho]+", correlation "+x.rho+", mean gain "+signed);
+    row.onclick=()=>{rho=x.rho; detail();};
+    panel.appendChild(row);
+  }
+  function detail(){
+    const d=subset.find(d=>d.rho===rho);
+    for (const b of panel.children) b.setAttribute("aria-pressed",Number(b.dataset.rho)===rho);
+    lookup("note").textContent="Effect correlation "+rho+"  ·  "+(d.changed*100).toFixed(1)+"% of recommendations changed";
+    for(const k of ["higher","lower","same"]) lookup(k).textContent=d[k]+" / 200";
+  }
+  detail();
+}
+document.querySelectorAll(".target").forEach(b=>b.onclick=()=>{
+  target=b.dataset.target;
+  document.querySelectorAll(".target").forEach(t=>t.setAttribute("aria-pressed",t===b));
+  draw();
+});
+lookup("contrast").onchange=draw;
+draw();
+</script>
+</body></html>

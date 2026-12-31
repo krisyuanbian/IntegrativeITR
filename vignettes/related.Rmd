@@ -1,0 +1,308 @@
+---
+title: "Integrative learning with secondary outcomes or different sets of covariates"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+vignette: >
+  %\VignetteIndexEntry{Integrative learning with secondary outcomes or different sets of covariates}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```
+
+What can you learn from a second treatment rule? The answer depends on
+what the two rules have in common. They may share a treatment, address
+different outcomes or use different covariates to choose between the
+same two treatments.
+
+| Study design | What you can use | Function |
+|:--|:--|:--|
+| [Two trials with a shared treatment](borrowing.html) | The other trial’s fitted rule, with or without individual patient data | `fit_itr()` |
+| [Primary and secondary outcomes](#secondary-outcomes) | Recommendations from one or more rules for secondary outcomes | `fit_gao_itr()` |
+| [Different sets of covariates](#different-predictor-panels) | A rule from another trial, optionally weighted by its estimated benefit | `fit_qiu_itr()` |
+
+## Run the examples
+
+For Gao’s and Qiu’s methods, use one row per patient. Code treatment
+`A` as −1 or +1, use `Y` for an outcome where higher is better, and put
+the [probability of the treatment received](assignment.html#use-your-own-trial-data)
+in `p`. Use the same treatment coding in every dataset. Both methods
+fit linear decision rules.
+
+```{r}
+library(IntegrativeITR)
+```
+
+## Secondary outcomes
+
+Suppose your primary goal is to relieve symptoms. You also have a rule
+that recommends treatment based on social functioning. Would following
+its recommendations more often improve symptom relief?
+
+[Gao, Wang and Zeng (2024)](https://pmc.ncbi.nlm.nih.gov/articles/PMC11450767/#T1)
+studied this question in 186 participants from the EMBARC depression
+trial. They used symptom improvement as the primary outcome and clinical
+improvement and social adjustment as secondary outcomes.
+
+### Fit a primary rule with a secondary rule
+
+Here `trial` contains the primary outcome and `external` contains the
+secondary outcome in a different group of patients. First learn the
+secondary rule, then calculate its decision score for each patient
+in `trial`. If you already have a secondary rule, start with its scores.
+
+<details>
+<summary>Create example data for the two outcomes</summary>
+
+```{r gao-data}
+set.seed(417)
+sample_trial <- function(n, secondary = FALSE) {
+  x <- matrix(runif(10 * n, -1, 1), n)
+  x[, 3] <- 0.8 * x[, 3] + 0.2 * x[, 1]
+  colnames(x) <- paste0("X", 1:10)
+  A <- sample(c(-1, 1), n, replace = TRUE)
+  x1 <- x[, 1]
+  x2 <- x[, 2]
+  mean_y <- if (secondary) {
+    1 + 2*x1^2 + 1.5*x2 + 0.5*x1*x2 + 0.8*A*(0.2 - x1 - 1.8*x2)
+  } else {
+    1 + 2*x1 + x2^2 + x1*x2 + 0.5*A*(0.2 - x1 - 2*x2)
+  }
+  data.frame(x, A, p = 0.5, Y = mean_y + rnorm(n, sd = sqrt(0.5)))
+}
+trial <- sample_trial(200)
+external <- sample_trial(800, secondary = TRUE)
+patients <- sample_trial(3)[paste0("X", 1:10)]
+```
+
+</details>
+
+```{r gao}
+x <- paste0("X", 1:10)
+secondary <- fit_gao_itr(external, x, secondary = rep(0, nrow(external)),
+                         omega = 0, mu = 0, intercept = TRUE)
+scores <- predict(secondary, trial, type = "score")
+combined <- fit_gao_itr(trial, x, secondary = scores, omega = 1,
+                        mu = 0.5, lambda = 0.05, intercept = TRUE)
+predict(combined, patients, type = "rule")
+```
+
+* Use `mu = 0` to fit an outcome on its own. Increasing `mu` encourages
+  agreement with the secondary rule.
+* For several secondary outcomes, supply one score column per rule
+  and a weight for each column in `omega`. A score of zero contributes
+  no adjustment.
+* `lambda` penalizes large coefficients. Here `intercept = TRUE`
+  includes a penalized intercept, as in the authors’ linear simulation.
+  The default fixes the intercept at zero.
+
+To recommend a treatment for a new patient, the fitted rule needs only
+the patient’s baseline covariates. In a study with recorded secondary outcomes, evaluate
+those outcomes directly. Agreement between recommendations alone cannot
+tell us whether social functioning improved.
+
+### When does agreement help?
+
+We ran 200 simulations at each level of similarity (ρ). Each simulation
+included 200 patients in the primary trial and 800 in the external study.
+For this comparison we tuned the penalties by cross-validation and
+evaluated each rule on 100,000 new patients.
+
+**Value** is the mean primary outcome if everyone follows the rule.
+A lower root mean square error (RMSE) means that value is closer to
+the optimum. **Accuracy** measures how often the rule chooses the
+better treatment for the primary outcome. **Agreement** measures how
+often it chooses the treatment favored by the optimal secondary rule.
+
+<div class="gao-results">
+
+```{r gao-comparison, echo=FALSE}
+read_results <- function(name) {
+  read.csv(system.file("extdata", name, package = "IntegrativeITR", mustWork = TRUE))
+}
+g <- read_results("gao-comparison.csv")
+g <- g[order(-g$rho, g$method == "FITR-IntL"), ]
+base <- g[g$method == "SepL", ]
+diff <- 100 * (g$rmse / base$rmse[match(g$rho, base$rho)] - 1)
+change <- ifelse(g$method == "SepL", "Reference",
+                 sprintf("%.1f%% %s", abs(diff), ifelse(diff < 0, "lower", "higher")))
+pct <- function(x) sprintf("%.1f%%", 100 * x)
+format_score <- function(x) {
+  out <- sprintf("%.3f", x)
+  for (i in split(seq_along(x), g$rho)) {
+    if (length(unique(out[i])) < length(unique(x[i])))
+      out[i] <- sprintf("%.4f", x[i])
+  }
+  out
+}
+tab <- data.frame(rho = sprintf("%.1f", g$rho), method = g$method,
+                  value = format_score(g$value), rmse = format_score(g$rmse),
+                  accuracy = pct(g$accuracy),
+                  agreement = pct(g$agreement), change)
+knitr::kable(tab, row.names = FALSE, align = "rlrrrrr",
+             col.names = c("ρ", "Method", "Value", "RMSE", "Accuracy", "Agreement", "RMSE vs. SepL"))
+```
+
+</div>
+
+At ρ = 0.9, sharing raised mean value from **1.853 to 1.862**.
+At ρ = 0.4, sharing increased agreement with the optimal secondary
+rule but lowered mean value on the primary outcome. When choosing
+how much to share, evaluate the primary outcome on independent patients.
+
+## Different sets of covariates {#different-predictor-panels}
+
+Suppose two trials record the same four clinical covariates, but only
+one measures two additional biomarkers. Can a clinic that lacks the
+biomarker tests still use evidence from both trials?
+
+[Qiu, Zeng and Wang (2024)](https://doi.org/10.1007/978-3-031-50690-1_8)
+studied this question using clinical and imaging data from EMBARC and
+clinical data from HEAL. Here we use simulated trials that compare the
+same treatments. Sharing assumes that treatment effects are similar
+for comparable patients. One trial must measure all the covariates
+recorded in the other, using the same definitions and units.
+
+The following example uses the first pair of trials in our simulation.
+Each trial enrolled 200 patients. In `sparse` we observe `X1` through
+`X4`. In `rich` we also observe `X5` and `X6`.
+
+<details>
+<summary>Create the two trials and an independent sample for sharing</summary>
+
+```{r qiu-data}
+high <- paste0("X", 1:6)
+low <- high[1:4]
+mix_high <- c(.4, .1, .4, .1)
+mix_low <- c(.2, .3, .2, .3)
+
+draw <- function(n, mix) {
+  group <- sample.int(4L, n, replace = TRUE, prob = mix)
+  # The validation report explains the choice of the fourth subgroup mean.
+  center <- c(1, .5, -1, -.5)[group]
+  x <- matrix(rnorm(6L * n), n, dimnames = list(NULL, high))
+  x[, 1:3] <- x[, 1:3] + center
+  # Generate both potential means. Only the observed outcome enters the fit.
+  a1 <- c(1, .6, .5, .3)[group]
+  a2 <- c(.5, .3, 1, .6)[group]
+  base <- 1 + .5 * x[, 4]
+  plus <- base + c(.8, .3, 0, 0)[group] + a1 * x[, 5]
+  minus <- base + c(0, 0, .8, .3)[group] + a2 * x[, 5]
+  arm <- sample(c(1, -1), n, replace = TRUE)
+  y <- ifelse(arm == 1, plus, minus) + rnorm(n, sd = sqrt(.25 + a1^2))
+  data.frame(x, A = arm, p = .5, Y = y)
+}
+set.seed(1248)
+rich <- draw(200, mix_high)
+sparse <- draw(200, mix_low)[c(low, "A", "p", "Y")]
+extra <- draw(200, mix_high)[c(high, "A", "p")]
+```
+
+</details>
+
+### Recommend treatment using four covariates
+
+Use `sparse` as the target trial (`data`) and `rich` as the `donor`.
+We cannot apply the donor rule that uses six covariates to patients in
+`sparse`. Instead, we apply it to an independent sample from the donor
+population (`auxiliary`). These patients must be distinct from the
+training patients in both trials. We need their six covariates,
+treatment and assignment probability. We can omit their outcomes.
+
+```{r qiu-four}
+low <- paste0("X", 1:4)
+high <- paste0("X", 1:6)
+grid <- c(0, 0.25, 0.5, 1, 2)
+fit_four <- fit_qiu_itr(data = sparse, covariates = low,
+                        donor = rich, donor_covariates = high,
+                        auxiliary = extra, lambda = grid,
+                        loss = "ramp", penalty = 0.005, seed = 3101)
+fit_four$settings$lambda
+patient <- data.frame(X1 = 1, X2 = 0, X3 = 1, X4 = 0.5)
+predict(fit_four, patient, type = "rule")
+```
+
+For this patient, the rule recommends the treatment coded as +1.
+Only the four covariates available in the target trial are needed.
+
+In `fit_qiu_itr()`, `penalty` controls regularization and `lambda`
+controls sharing. A single value fixes the amount of sharing. With
+a grid, the function chooses `lambda` by five-fold cross-validation
+by default. Include zero to allow separate learning. Here we use
+ramp loss following the chapter. The default loss is hinge.
+
+### Recommend treatment using all six covariates
+
+To learn a rule for `rich`, reverse the roles of the trials. Every
+patient in `rich` has the four covariates needed by the donor rule,
+so we can omit `auxiliary`.
+
+```{r qiu-six}
+fit_six <- fit_qiu_itr(data = rich, covariates = high,
+                       donor = sparse, donor_covariates = low,
+                       lambda = grid, loss = "ramp",
+                       penalty = 0.005, seed = 2101)
+fit_six$settings$lambda
+```
+
+### How much does sharing add?
+
+We repeated this experiment 200 times. In each repetition we tested
+the rules in four populations of 100,000 new patients each. The
+populations differ in the proportions of four subgroups that respond
+differently to treatment. Population 1 includes equal numbers on
+average. Population 2 has more patients from groups 3 and 4.
+Populations 3 and 4 include only the groups with larger and smaller
+average treatment effects, respectively.
+
+* **Separate** uses the target trial alone.
+* **Int-Equal** gives each donor recommendation the same weight.
+* **Int-Ben** weights each recommendation by its estimated benefit
+  over the opposite treatment. If the estimated benefit is negative,
+  the adjustment favors reversing that recommendation.
+
+Use `weighting = "benefit"` (the default) for Int-Ben or
+`weighting = "equal"` for Int-Equal.
+
+<div class="qiu-results">
+
+```{r qiu-table, echo=FALSE}
+q <- read_results("qiu-comparison.csv")
+tab <- data.frame(covariates = ifelse(q$direction == "low", 4, 6),
+                  population = q$setting, method = q$method,
+                  value = sprintf("%.3f", q$value),
+                  benefit = sprintf("%.3f", q$benefit), accuracy = pct(q$accuracy))
+knitr::kable(tab, row.names = FALSE, align = "rrlrrr",
+             col.names = c("Covariates", "Population", "Method", "Value", "Benefit", "Accuracy"))
+```
+
+</div>
+
+With four covariates in population 1, Int-Ben raised mean value from
+**1.442 to 1.470** and accuracy from **72.1% to 75.9%**. Its
+[benefit](evaluation.html#understand-value-benefit-and-gain) was 0.389
+compared with reversing the rule. Its **gain over separate learning**
+was 0.028.
+
+The validation report explains which settings follow Gao’s published
+code and how we adapted Qiu’s simulation design.
+
+## References
+
+Cite the paper for the method you use. Run `citation("IntegrativeITR")`
+for the Biometrics paper and the software citation.
+
+* **Shared treatments.** Bian, Y., Zeng, D., Yang, H.-J., Williams, L. M.,
+  & Wang, Y. (2026).
+  [Integrative learning of individualized treatment rules from multiple studies with partially overlapping treatments](https://doi.org/10.1093/biomtc/ujag083).
+  *Biometrics, 82*(2), ujag083.
+* **Secondary outcomes.** Gao, D., Wang, Y., & Zeng, D. (2024).
+  [Fusing individualized treatment rules using secondary outcomes](https://pmc.ncbi.nlm.nih.gov/articles/PMC11450767/).
+  *Proceedings of Machine Learning Research, 238*, 712–720.
+* **Different sets of covariates.** Qiu, X., Zeng, D., & Wang, Y. (2024).
+  [Integrative learning to combine individualized treatment rules from multiple randomized trials](https://doi.org/10.1007/978-3-031-50690-1_8).
+  In Y. Zhao & D.-G. Chen (Eds.), *Statistics in Precision Health*
+  (pp. 203–228). Springer.

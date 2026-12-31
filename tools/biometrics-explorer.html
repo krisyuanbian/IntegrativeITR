@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comparing treatment rules across trials · IntegrativeITR</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#f2f7f9; color:#132e4a; font:15px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+main { max-width:870px; margin:auto; padding:clamp(13px,3.1vw,24px) }
+main:not(.ready) :is(form,section), main.ready table { display:none }
+table { width:100%; border-collapse:collapse; background:white }
+th, td { padding:8px; text-align:right; border-bottom:1px solid #d4e4ea }
+th:first-child { text-align:left }
+caption { padding:0 0 10px; text-align:left; font-weight:600 }
+form { display:grid; grid-template-columns:1.1fr 1fr 1fr; gap:14px }
+label { font-weight:600; font-size:13px; color:#35556b; min-width:0 }
+select { display:block; margin-top:5px; width:100%; background:white; border:1px solid #abc3ce; border-radius:7px; padding:8px; font:550 14px system-ui; height:40px; color:#153552; cursor:pointer }
+select:disabled { opacity:1; color:#465d70; background:#e2ebf0; cursor:default }
+select:focus-visible { outline:3px solid #bd6e26; outline-offset:2px }
+section { margin:18px 0 0; padding:18px; background:white; border:1px solid #d4e4ea; border-radius:10px }
+header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px }
+h1 { margin:0; font-size:16px; line-height:1.3; letter-spacing:-.025em }
+.row { display:grid; grid-template-columns:124px 1fr 65px 105px; align-items:center; column-gap:12px; min-height:44px }
+.key { color:#4f6879; font-size:12px; min-height:24px; margin-top:13px }
+.row > :nth-child(n+3) { text-align:right }
+.name { font-size:14px; font-weight:620 }
+.name small { display:block; color:#4d6578; font-weight:450; font-size:12px }
+.track { display:block; height:15px; border-radius:3px; background:#f1f5f8 }
+.bar { display:block; height:100%; background:#53708c; border-radius:3px }
+#IntLS .bar { background:#289898 }
+#IntLF .bar { background:#006565 }
+.delta { font-weight:600; font-size:13px; color:#006664 }
+.delta.higher { color:#984707 }
+#interpretation { margin:14px 0 0; line-height:1.5; color:#234359; font-size:14px }
+#interpretation strong { color:#123950 }
+#SepL .delta { color:#50697b; font-weight:450 }
+.switch { display:inline-flex; border:1px solid #b5cbd4; border-radius:7px; padding:2px; gap:2px }
+.switch button { font:600 13px system-ui; background:none; color:#274b64; border:none; border-radius:5px; padding:6px 13px; cursor:pointer }
+.switch button[aria-pressed="true"] { background:#143654; color:white }
+.switch button:focus-visible { outline:3px solid #bd6e26; outline-offset:2px }
+.track { position:relative }
+section.gains .track::after { content:""; height:calc(100% + 6px); width:1px; background:#718ea1; position:absolute; top:-3px; left:var(--zero) }
+section.gains #SepL .track::before { content:""; border-radius:50%; background:#53708c; position:absolute; width:8px; height:8px; top:calc(50% - 4px); left:calc(var(--zero) - 3.5px); z-index:1 }
+.bar { position:absolute; left:0 }
+section.gains .bar.negative { background:#b9561c !important }
+@media(max-width:585px) {
+  .switch { order:-1; width:100% }
+  .switch button { flex:1; padding:6px 4px }
+  header h1 { font-size:14px }
+
+  form { grid-template-columns:1fr 1fr; gap:10px }
+  label:first-child { grid-column:1/-1 }
+  select { padding:5px; font-size:14px }
+  section { padding:13px; margin:14px 0 0 }
+  .row { grid-template-columns:72px minmax(26px,1fr) 60px 91px; gap:6px; font-size:14px; min-height:50px }
+  .key { min-height:20px; font-size:11px; margin-top:8px }
+  .delta { font-size:12px }
+  .name small { font-size:11px }
+  .track { height:12px }
+}
+@media(max-width:365px) {
+  #interpretation { font-size:13px }
+  .row { grid-template-columns:60px minmax(10px,1fr) 54px 81px; gap:4px; font-size:12px }
+  .name { font-size:13px }
+  .key, .delta { font-size:11px }
+  section { padding:9px }
+  select, label { font-size:12px }
+}
+</style>
+</head>
+<body>
+<main>
+<table class="table">
+<caption>Study 1 with 100 patients, Study 2 with __STUDY_SIZE__ and ρ = 0.9. Lower RMSE is better.</caption>
+<thead><tr><th scope="col">Method</th><th scope="col">RMSE</th><th scope="col">vs. SepL</th></tr></thead>
+<tbody>__DEFAULT_ROWS__</tbody>
+</table>
+<form aria-label="Simulation settings">
+<label>Trial to evaluate
+<select id="trial"><option value="1">Study 1 (A or B)</option><option value="2">Study 2 (B or C)</option></select>
+</label>
+<label>Effect similarity (ρ)
+<select id="rho">
+<option value="0.9">0.9 · Similar</option>
+<option value="0.7">0.7</option>
+<option value="0.5">0.5</option>
+<option value="0.3">0.3 · Divergent</option>
+</select>
+</label>
+<label>Study 2 size
+<select id="size">__SIZE_OPTIONS__</select>
+</label>
+</form>
+<section aria-label="Rule comparison">
+<header>
+<h1>Study 1 (n = 100) · Lower is better</h1>
+<div class="switch" role="group" aria-label="Performance measure">
+<button type="button" id="rmse" aria-pressed="true">Value RMSE</button>
+<button type="button" id="value" aria-pressed="false">Mean value</button>
+</div>
+</header>
+<div aria-live="polite" aria-atomic="true">
+<div class="row key"><span>Method</span><span id="scale"></span><span id="unit">RMSE</span><span>vs. SepL</span></div>
+<div class="row" id="SepL">
+<span class="name">SepL<small>Separate</small></span><span class="track" aria-hidden="true"><span class="bar"></span></span><b></b><span class="delta">Reference</span>
+</div>
+<div class="row" id="IntLS">
+<span class="name">IntLS<small>Simple</small></span><span class="track" aria-hidden="true"><span class="bar"></span></span><b></b><span class="delta"></span>
+</div>
+<div class="row" id="IntLF">
+<span class="name">IntLF<small>Full</small></span><span class="track" aria-hidden="true"><span class="bar"></span></span><b></b><span class="delta"></span>
+</div>
+</div>
+</section>
+<p id="interpretation" role="status" aria-live="polite" aria-atomic="true">__DEFAULT_SUMMARY__</p>
+</main>
+<script>
+const data = __UNIFORM_DATA__;
+const byId = id => document.getElementById(id);
+const trial = byId("trial"), rho = byId("rho"), size = byId("size");
+let previousSize = size.value;
+let showValue = false;
+const methods = ["SepL", "IntLS", "IntLF"];
+const section = document.querySelector("section");
+// A shared zero-based scale makes RMSE comparable across studies and settings.
+const rmseMax = Math.ceil(100 * Math.max(...data.flatMap(row => methods.map(m => row[m])))) / 100;
+// Keep the same signed gain scale across all settings, with SepL at zero.
+const gains = data.flatMap(row => methods.map(m => row["value_" + m] - row.value_SepL));
+const min = Math.floor(Math.min(0, ...gains) * 100) / 100;
+const max = Math.ceil(Math.max(0, ...gains) * 100) / 100;
+const position = x => 100 * (x - min) / (max - min);
+section.style.setProperty("--zero", position(0) + "%");
+// Use the fewest extra decimals that preserve the order and sign of estimates.
+// Converting back to numbers treats a gain displayed as −0.000 as a tie with zero.
+function decimals(values) {
+  const distinct = new Set(values).size;
+  for (let d = 3; d < 9; d++) {
+    if (new Set(values.map(x => Number(x.toFixed(d)))).size === distinct) return d;
+  }
+  return 9;
+}
+function explain(row, scores, digits) {
+  const diffs = scores.slice(1).map(v => v - scores[0]);
+  const measure = showValue ? "mean value" : "RMSE";
+  const verb = x => x < 0 ? "reduced" : "increased";
+  const amount = x => showValue ? Math.abs(x).toFixed(digits) :
+    (100 * Math.abs(x) / scores[0]).toFixed(1) + "%";
+  const clause = (method, x) => x === 0 ? method + " did not change " + measure :
+    method + " " + verb(x) + " " + measure + " by " + amount(x);
+  const [a, b] = diffs;
+  const intro = "In Study " + row.trial + ", ";
+  if (a * b > 0)
+    return intro + "IntLS and IntLF " + verb(a) + " " + measure + " by " +
+      amount(a) + " and " + amount(b) + ", respectively, compared with SepL.";
+  return intro + "compared with SepL, " + clause("IntLS", a) +
+    " and " + clause("IntLF", b) + ".";
+}
+function render() {
+  const additional = rho.value === "0.3";
+  if (additional && !size.disabled) {
+    previousSize = size.value;
+    size.value = "100";
+  } else if (!additional && size.disabled) {
+    size.value = previousSize;
+  }
+  size.disabled = additional;
+  size.title = additional ? "At ρ = 0.3, both studies have 100 participants." : "";
+  const row = data.find(x => x.trial === +trial.value && x.rho === +rho.value && x.n2 === +size.value);
+  section.classList.toggle("gains", showValue);
+  byId("value")?.setAttribute("aria-pressed", String(showValue));
+  byId("rmse")?.setAttribute("aria-pressed", String(!showValue));
+  const n = row.trial === 1 ? row.n1 : row.n2;
+  document.querySelector("h1").textContent = "Study " + row.trial + " (n = " + n + ") · " +
+    (showValue ? "Higher" : "Lower") + " is better";
+  byId("scale").textContent = showValue ? "Gain" : "";
+  byId("unit").textContent = showValue ? "Value" : "RMSE";
+  const score = m => showValue ? row["value_" + m] : row[m];
+  const scores = methods.map(score);
+  const digits = decimals(scores);
+  const gainDigits = decimals(scores.map(x => x - score("SepL")));
+  byId("interpretation").textContent = explain(row, scores, gainDigits);
+  for (const method of methods) {
+    const item = byId(method), bar = item.querySelector(".bar");
+    const gain = score(method) - score("SepL");
+    const worse = showValue ? gain < 0 : gain > 0;
+    item.querySelector("b").textContent = score(method).toFixed(digits);
+    bar.style.left = (showValue ? position(Math.min(0, gain)) : 0) + "%";
+    bar.style.width = (showValue ? 100 * Math.abs(gain) / (max - min) : 100 * score(method) / rmseMax) + "%";
+    bar.classList.toggle("negative", showValue && gain < 0);
+    if (method === "SepL") continue;
+    const delta = item.querySelector(".delta");
+    delta.textContent = showValue
+      ? (gain < 0 ? "−" : "+") + Math.abs(gain).toFixed(gainDigits)
+      : (100 * Math.abs(gain) / row.SepL).toFixed(1) + (gain < 0 ? "% lower" : "% higher");
+    delta.classList.toggle("higher", worse);
+  }
+}
+for (const name of ["value", "rmse"]) {
+  byId(name)?.addEventListener("click", () => { showValue = name === "value"; render(); });
+}
+for (const control of [trial, rho, size]) control.addEventListener("change", render);
+render();
+document.querySelector("main").classList.add("ready");
+</script>
+</body>
+</html>
